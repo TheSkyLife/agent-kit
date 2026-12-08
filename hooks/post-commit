@@ -1,5 +1,5 @@
 #!/bin/sh
-# agent-kit post-commit：提交后静默同步四端产物。失败不阻断提交。
+# agent-kit post-commit：提交后后台静默同步四端产物 + 刷新索引。失败不阻断提交，日志写 local/sync.log。
 # 由 doctor.py --install-hooks 安装，__AGENT_KIT__ 会被替换为实际路径。
 
 AGENT_KIT="__AGENT_KIT__"
@@ -8,6 +8,13 @@ if [ ! -f "$AGENT_KIT/scripts/sync.py" ]; then
     exit 0
 fi
 
-uv --directory "$AGENT_KIT" run python "$AGENT_KIT/scripts/sync.py" --all >/dev/null 2>&1
+LOG="$AGENT_KIT/local/sync.log"
+
+(
+    echo "[$(date '+%F %T')] post-commit 开始"
+    uv --directory "$AGENT_KIT" run python "$AGENT_KIT/scripts/index_gen.py" >>"$LOG" 2>&1
+    uv --directory "$AGENT_KIT" run python "$AGENT_KIT/scripts/sync.py" --all >>"$LOG" 2>&1
+    echo "[$(date '+%F %T')] post-commit 结束"
+) >>"$LOG" 2>&1 &
 
 exit 0

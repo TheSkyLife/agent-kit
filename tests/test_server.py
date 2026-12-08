@@ -1,0 +1,48 @@
+"""server.py 工具函数单元测试。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+AGENT_KIT = Path(__file__).resolve().parents[1]
+SCRIPTS = AGENT_KIT / "scripts"
+MCP_SERVER = AGENT_KIT / "mcp_server"
+for p in (SCRIPTS, MCP_SERVER):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import server
+
+
+def test_save_and_get_handoff_roundtrip(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    out = server.save_handoff(str(proj), handoff="交接内容", decisions="决策一", spec="规格一")
+    assert "HANDOFF.md" in out
+    got = server.get_handoff(str(proj))
+    assert "交接内容" in got
+    assert "决策一" in got
+    assert "规格一" in got
+
+
+def test_decisions_append_not_overwrite(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    server.save_handoff(str(proj), decisions="第一条决策")
+    server.save_handoff(str(proj), decisions="第二条决策")
+    content = (proj / ".agent-state" / "DECISIONS.md").read_text(encoding="utf-8")
+    assert "第一条决策" in content
+    assert "第二条决策" in content
+    assert "---" in content  # 追加分隔符存在
+
+
+def test_get_rules_bidirectional_match() -> None:
+    r = server.get_rules("fastapi")
+    assert "python-backend" in r
+    r2 = server.get_rules("交接")
+    assert "implicit-protocol" in r2
+
+
+def test_get_rules_miss_returns_index() -> None:
+    r = server.get_rules("不存在的主题xyz")
+    assert "agent-kit 规则索引" in r

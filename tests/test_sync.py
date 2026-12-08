@@ -1,0 +1,61 @@
+"""sync.py 单元测试。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+AGENT_KIT = Path(__file__).resolve().parents[1]
+SCRIPTS = AGENT_KIT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import sync
+
+
+def test_detect_stacks_python(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    assert "python" in sync.detect_stacks(tmp_path)
+
+
+def test_detect_stacks_empty(tmp_path: Path) -> None:
+    assert sync.detect_stacks(tmp_path) == []
+
+
+def test_load_config_has_expected_keys() -> None:
+    config = sync.load_config()
+    assert "core_files" in config
+    assert "rule_files" in config
+    assert "adapters" in config
+    assert config["adapters"]["common"]["output"] == "AGENTS.md"
+
+
+def test_collect_topic_files_pack_dest_name() -> None:
+    config = sync.load_config()
+    items = sync.collect_topic_files(config, ["python"])
+    dest_names = {dest for _, dest in items}
+    assert "workflow.md" in dest_names
+    assert "python-backend.md" in dest_names  # pack 目标名取自父目录
+
+
+def test_write_guarded_conflict(tmp_path: Path) -> None:
+    project = tmp_path
+    out = project / "AGENTS.md"
+    manifest: dict = {"files": {}}
+    assert sync._write_guarded(out, "v1", manifest, project)["status"] == "written"
+    out.write_text("hand edited", encoding="utf-8")  # 模拟外部改动
+    assert sync._write_guarded(out, "v2", manifest, project)["status"] == "conflict"
+    assert (project / "AGENTS.md.conflict").exists()
+    assert (project / "AGENTS.md.pending").exists()
+    assert out.read_text(encoding="utf-8") == "hand edited"  # 未被覆盖
+
+
+def test_sync_project_generates(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    config = sync.load_config()
+    result = sync.sync_project(tmp_path, config)
+    assert (tmp_path / "AGENTS.md").exists()
+    assert (tmp_path / ".agents" / "rules" / "workflow.md").exists()
+    assert (tmp_path / ".agents" / "rules" / "python-backend.md").exists()
+    assert (tmp_path / ".codebuddy" / "rules" / "routing.md").exists()
+    assert ".agent-state/" in (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert result["stacks"] == ["python"]

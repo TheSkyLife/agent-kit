@@ -1,13 +1,15 @@
-"""agent-kit 体检工具：安装钩子、检查环境、防泄漏扫描。
+"""agent-kit 体检工具：初始化引导、安装钩子、检查环境、防泄漏扫描。
 
 用法：
-  python scripts/doctor.py --install-hooks [--project <路径>]
+  python scripts/doctor.py --init
+  python scripts/doctor.py --install-hooks
   python scripts/doctor.py --check
   python scripts/doctor.py --check-leaks [--project <路径>]
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -24,7 +26,10 @@ LEAK_PATTERNS = [
     (re.compile(r"/(?:Users|home)/[^\s\"']+"), "Unix 家目录绝对路径"),
 ]
 
-EXCLUDED_DIRS = {".git", ".agent-kit", ".agent-state", ".venv", "venv", "node_modules", "__pycache__"}
+# tests/ 排除：单测夹具含故意伪造的密钥/路径，扫它会产生误报并阻断提交
+EXCLUDED_DIRS = {".git", ".agent-kit", ".agent-state", ".venv", "venv", "node_modules", "__pycache__", "local", "tests"}
+
+HOOK_NAMES = ("post-commit", "post-merge", "pre-commit")
 
 
 def _is_excluded(path: Path, project: Path) -> bool:
@@ -40,8 +45,11 @@ def install_hooks(project: Path) -> None:
     hooks_dir = git_dir / "hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
     agent_kit_posix = AGENT_KIT.as_posix()
-    for name in ("post-commit", "pre-commit"):
+    for name in HOOK_NAMES:
         src = AGENT_KIT / "hooks" / name
+        if not src.exists():
+            print(f"跳过（源缺失）：{name}", file=sys.stderr)
+            continue
         text = src.read_text(encoding="utf-8").replace("__AGENT_KIT__", agent_kit_posix)
         dest = hooks_dir / name
         dest.write_text(text, encoding="utf-8", newline="\n")
@@ -50,21 +58,78 @@ def install_hooks(project: Path) -> None:
         print(f"已安装 {dest}")
 
 
-def check_env() -> None:
-    items = [
+def _check_gitattributes_lf() -> tuple[bool, str]:
+    ga = AGENT_KIT / ".gitattributes"
+    if not ga.exists():
+        return (False, ".gitattributes 缺失")
+    text = ga.read_text(encoding="utf-8")
+    if "eol=lf" in text or "text=auto" in text:
+        return (True, ".gitattributes 已锁定 LF")
+    return (False, ".gitattributes 未锁定 LF")
+
+
+def _check_local_gitignored() -> tuple[bool, str]:
+    gi = AGENT_KIT / ".gitignore"
+    if not gi.exists():
+        return (False, ".gitignore 缺失")
+    text = gi.read_text(encoding="utf-8")
+    if "local/" in text:
+        return (True, "local/ 已被 .gitignore 忽略")
+    return (False, "local/ 未被 .gitignore 忽略（存在泄露风险）")
+
+
+def _check_local_env() -> tuple[bool, str]:
+    env = AGENT_KIT / "local" / ".env"
+    if env.exists():
+        return (True, "local/.env 已配置")
+    return (False, "local/.env 未配置（运行 --init 引导生成）")
+
+
+def check_env() -> int:
+    print("== agent-kit 环境自检 ==")
+    hard = [
         ("git", shutil.which("git")),
         ("python", shutil.which("python") or shutil.which("python3")),
         ("uv", shutil.which("uv")),
     ]
-    ok = True
-    for name, path in items:
+    hard_ok = True
+    for name, path in hard:
         if not path:
-            ok = False
+            hard_ok = False
         print(f"[{'OK' if path else '缺失'}] {name}: {path or '-'}")
+    lf_ok, lf_msg = _check_gitattributes_lf()
+    print(f"[{'OK' if lf_ok else '警告'}] 换行符: {lf_msg}")
+    gi_ok, gi_msg = _check_local_gitignored()
+    print(f"[{'OK' if gi_ok else '警告'}] 隐私隔离: {gi_msg}")
     if os.name == "nt":
         wsl = shutil.which("wsl")
         print(f"[{'OK' if wsl else '未检测到'}] wsl: {wsl or '-'}")
-    print("环境检查" + ("通过" if ok else "存在缺失项"))
+    env_ok, env_msg = _check_local_env()
+    print(f"[{'OK' if env_ok else '未配置'}] local/.env: {env_msg}")
+    print("环境检查" + ("通过" if hard_ok else "存在缺失项（git/python/uv 为必需）"))
+    return 0 if hard_ok else 1
+
+
+def init_bootstrap(project: Path) -> int:
+    print("== agent-kit 初始化引导 ==")
+    env = project / "local" / ".env"
+    if not env.exists():
+        example = project / "local" / ".env.example"
+        if example.exists():
+            env.write_text(example.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+            print("已从 local/.env.example 生成 local/.env（请按需填入 WSL_DISTRO / SSH_ALIAS 等）")
+    install_hooks(project)
+    print("\n== MCP 挂载片段（粘贴到各工具的 MCP 配置）==")
+    print(json.dumps({
+        "mcpServers": {
+            "agent-kit": {
+                "command": "uv",
+                "args": ["--directory", project.as_posix(), "run", "mcp_server/server.py"],
+            }
+        }
+    }, ensure_ascii=False, indent=2))
+    print()
+    return check_env()
 
 
 def _staged_files(project: Path) -> list[Path]:
@@ -91,7 +156,11 @@ def _repo_files(project: Path) -> list[Path]:
 
 
 def check_leaks(project: Path) -> int:
-    targets = _staged_files(project) or _repo_files(project)
+    staged = _staged_files(project)
+    if staged:
+        targets = [p for p in staged if p.exists() and not _is_excluded(p, project)]
+    else:
+        targets = _repo_files(project)
     found = 0
     for p in targets:
         if not p.exists():
@@ -114,7 +183,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="agent-kit 体检工具")
-    parser.add_argument("--install-hooks", action="store_true", help="安装 post-commit + pre-commit 钩子")
+    parser.add_argument("--init", action="store_true", help="一键初始化：生成 .env、装三钩子、输出 MCP 片段并自检")
+    parser.add_argument("--install-hooks", action="store_true", help="安装 post-commit + post-merge + pre-commit 钩子")
     parser.add_argument("--check", action="store_true", help="检查环境")
     parser.add_argument("--check-leaks", action="store_true", help="扫描疑似泄漏（默认扫暂存文件）")
     parser.add_argument("--project", type=str, default=".", help="业务项目根路径（默认当前目录）")
@@ -122,12 +192,13 @@ def main(argv: list[str] | None = None) -> int:
 
     project = Path(args.project).expanduser().resolve()
 
+    if args.init:
+        return init_bootstrap(project)
     if args.install_hooks:
         install_hooks(project)
         return 0
     if args.check:
-        check_env()
-        return 0
+        return check_env()
     if args.check_leaks:
         return check_leaks(project)
 

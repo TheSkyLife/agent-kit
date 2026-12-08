@@ -1,38 +1,41 @@
 # agent-kit 四端适配配置。sync.py 依据本文件生成各端产物。
-# 只改本文件与模板，不改生成的产物本身。
+# 真实产物路径：
+#   - 根级 AGENTS.md：Codex / Antigravity / Workbuddy 共用常驻入口（≤150 行）。
+#   - .agents/rules/：Antigravity 规则目录（随项目入库共享）。
+#   - .codebuddy/rules/：Workbuddy 规则目录（随项目入库共享）。
+#   - DeepSeek harness：走 MCP 网关（get_rules / get_handoff），不生成项目级文件。
+# 只改本文件与 core/、packs/ 源，不改生成的产物本身。
 
 # 相对业务项目根的路径
 state_dir: .agent-state
 work_dir: .agent-kit
 
-# 默认按顺序拼接的 core 规则（相对 agent-kit 根）
+# 常驻入口规则：concat 进根级 AGENTS.md，控制在 ≤150 行
 core_files:
   - core/implicit-protocol.md
+
+# 主题规则：sync_dir 同步到各工具 rules 目录（workflow / clean-code / routing）
+rule_files:
   - core/workflow.md
   - core/clean-code.md
   - core/routing.md
 
-# 技术栈 -> 追加的 pack（相对 agent-kit 根）
+# 技术栈 -> 追加的 pack（相对 agent-kit 根；规则文件位于 packs/<stack>/rules.md）
 pack_map:
-  python: [packs/python-backend.md]
-  data: [packs/data-analysis.md]
-  web: [packs/web-frontend.md]
+  python: [packs/python-backend/rules.md]
+  data: [packs/data-analysis/rules.md]
+  web: [packs/web-frontend/rules.md]
 
 adapters:
-  codex:
-    label: Codex
+  common:
+    label: Codex / Antigravity / Workbuddy 共用入口
     mode: concat
     output: AGENTS.md
-  workbuddy:
-    label: Workbuddy
-    mode: concat
-    output: WORKBUDDY.md
-  deepseek-harness:
-    label: DeepSeek Harness
-    mode: template
-    output: .agent-kit/deepseek-harness.yaml
-    template: adapters/deepseek-harness.yaml.tpl
   antigravity:
-    label: Antigravity
+    label: Antigravity 规则目录
     mode: sync_dir
-    output: .agent-kit/antigravity
+    output: .agents/rules
+  workbuddy:
+    label: Workbuddy 规则目录
+    mode: sync_dir
+    output: .codebuddy/rules

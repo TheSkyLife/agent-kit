@@ -1,31 +1,25 @@
-# 意图路由（routing）
+# 四端工具分工（routing）
 
 ## 作用
 
-把用户自然语言意图映射到 agent-kit 的规则 / 工具 / 技术栈包。
+说明 Codex / Antigravity / DeepSeek harness / Workbuddy 四款工具的长板与推荐分工，
+让多 Agent 接力开发时“对号入座”，减少工具间重复与冲突。
 
-## 路由规则
+## 工具分工
 
-### 1. 规则路由（get_rules）
-按关键词命中 INDEX.md 的索引项：
+| 工具 | 长板 | 推荐场景 |
+|------|------|----------|
+| DeepSeek harness | 规划、需求拆解、方案设计 | 需求澄清、架构设计、验收标准制定 |
+| Codex | 编码、单测、命令执行 | 写代码、跑测试、修 Bug |
+| Antigravity | 前端 / 界面联调 | 前端开发、视觉联调、浏览器交互 |
+| Workbuddy | 项目级规则协作、代码审查 | 按团队规则自检、Code Review |
 
-- 涉及交接、上下文、状态 → core/implicit-protocol.md
-- 涉及流程、步骤、提交约定 → core/workflow.md
-- 涉及命名、函数、注释、错误处理 → core/clean-code.md
-- 涉及 Python 后端 → packs/python-backend.md
-- 涉及数据 / 分析 / SQL → packs/data-analysis.md
-- 涉及前端 / Web / 组件 → packs/web-frontend.md
+## 使用原则
 
-未命中时：返回 INDEX.md 让 Agent 自行选择。
+1. 需求先行：先让 DeepSeek harness 规划并 `save_handoff`，再切 Codex 编码。
+2. 规则共享：四端统一通过 agent-kit（AGENTS.md / rules 目录 / MCP）共享同一套规则。
+3. 上下文接力：切换工具前 `save_handoff`，切换后 `get_handoff`，不提文件名。
 
-### 2. 工具路由
-见 core/implicit-protocol.md 的意图路由表。
+## 规则按需加载
 
-### 3. 技术栈路由（init_project）
-- 探测到 pyproject.toml → python（附带 data-analysis 可选）
-- 探测到 package.json → web-frontend
-- 未探测到 → 询问目标技术栈
-
-## 扩展
-
-新增规则包时，同步更新 INDEX.md 的关键词索引，保持路由可达。
+具体规则正文通过 `get_rules(topic)` 按需拉取（workflow / clean-code / packs），不常驻上下文。

@@ -41,7 +41,7 @@ def _table(header: str, files: list[str], keywords: dict[str, str]) -> str:
 def refresh() -> str:
     keywords = _load_keywords(INDEX.read_text(encoding="utf-8")) if INDEX.exists() else {}
     core_files = [f"core/{f.name}" for f in sorted((AGENT_KIT / "core").glob("*.md"))]
-    pack_files = [f"packs/{f.name}" for f in sorted((AGENT_KIT / "packs").glob("*.md"))]
+    pack_files = [f"packs/{f.parent.name}/{f.name}" for f in sorted((AGENT_KIT / "packs").glob("*/rules.md"))]
     return (
         "# agent-kit 规则索引\n\n"
         "`get_rules` 按关键词在此索引中路由，再按需拉取正文。索引保持轻量。\n\n"

@@ -1,9 +1,10 @@
-"""agent-kit 同步器：把 core/ + packs/ 规则编译成四端产物。
+"""agent-kit 同步器：把 core/ + packs/ 规则编译成各工具真实产物。
 
 模式（由 adapters/targets.yaml 驱动）：
-- concat：按顺序拼接规则为单一文件（Codex AGENTS.md、Workbuddy）。
-- template：用模板渲染（DeepSeek Harness）。
-- sync_dir：目录受控拷贝（Antigravity）。
+- concat：常驻入口规则拼接为根级 AGENTS.md（≤150 行，Codex / Antigravity / Workbuddy 共用）。
+- sync_dir：主题规则受控拷贝到各工具 rules 目录（Antigravity .agents/rules/、Workbuddy .codebuddy/rules/）。
+
+DeepSeek harness 走 MCP 网关（get_rules / get_handoff），不生成项目级文件。
 
 漂移检测：SHA-256 比对，不粗暴覆盖他人修改（冲突写 .conflict）。
 
@@ -16,15 +17,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import yaml
 
 AGENT_KIT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = AGENT_KIT / "adapters" / "targets.yaml"
+OVERRIDE_PATH = AGENT_KIT / "local" / "targets.override.yaml"
 LOCAL_REGISTRY = AGENT_KIT / "local" / "registry.json"
 
 STACK_DETECTORS = [
@@ -33,36 +36,59 @@ STACK_DETECTORS = [
     ("data", ["notebooks", "data"]),
 ]
 
-GENERATED_BANNER = "<!-- 本文件由 agent-kit 自动生成，勿手改。修改 core/ 或 packs/ 后提交即自动更新。 -->"
+GENERATED_BANNER = "<!-- 本文件由 agent-kit 自动生成，勿手改。修改 agent-kit 的 core/ 后提交即自动更新。 -->"
 
-ANTIGRAVITY_README = """# Antigravity 规则目录（由 agent-kit 生成，勿手改）
-
-本目录镜像 agent-kit 的 core/ 与 packs/ 规则，供 Antigravity 读取。
-改 agent-kit 的 core/ 或 packs/ 后提交即自动更新。
-"""
+MAX_ENTRY_LINES = 150
 
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for k, v in override.items():
+        if k in out and isinstance(out[k], dict) and isinstance(v, dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
 def load_config() -> dict:
-    with CONFIG_PATH.open("r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    if OVERRIDE_PATH.exists():
+        override = yaml.safe_load(OVERRIDE_PATH.read_text(encoding="utf-8")) or {}
+        config = _deep_merge(config, override)
+    return config
+
+
+def load_preferences() -> str:
+    p = AGENT_KIT / "local" / "preferences.md"
+    return p.read_text(encoding="utf-8") if p.exists() else ""
 
 
 def detect_stacks(project: Path) -> list[str]:
-    stacks = [name for name, markers in STACK_DETECTORS if any((project / m).exists() for m in markers)]
-    return stacks or ["python"]
+    return [name for name, markers in STACK_DETECTORS if any((project / m).exists() for m in markers)]
 
 
-def collect_rule_files(config: dict, stacks: list[str]) -> list[Path]:
-    files = [AGENT_KIT / rel for rel in config.get("core_files", [])]
+def collect_entry_files(config: dict) -> list[Path]:
+    return [AGENT_KIT / rel for rel in config.get("core_files", [])]
+
+
+def collect_topic_files(config: dict, stacks: list[str]) -> list[tuple[Path, str]]:
+    items: list[tuple[Path, str]] = []
+    for rel in config.get("rule_files", []):
+        f = AGENT_KIT / rel
+        items.append((f, f.name))
     pack_map = config.get("pack_map", {})
     for stack in stacks:
         for rel in pack_map.get(stack, []):
-            files.append(AGENT_KIT / rel)
-    return files
+            f = AGENT_KIT / rel
+            # pack 规则文件在子目录（packs/<stack>/rules.md），目标名取父目录名避免同名冲突
+            dest = f.parent.name + ".md" if f.name == "rules.md" else f.name
+            items.append((f, dest))
+    return items
 
 
 def build_rules_text(rule_files: list[Path]) -> str:
@@ -76,17 +102,6 @@ def build_rules_text(rule_files: list[Path]) -> str:
     return "\n\n\n".join(parts)
 
 
-def render_template(template_path: Path, variables: dict) -> str:
-    text = template_path.read_text(encoding="utf-8")
-    for key, value in variables.items():
-        text = text.replace("{{ " + key + " }}", value).replace("{{" + key + "}}", value)
-    return text
-
-
-def _indent(text: str, prefix: str) -> str:
-    return "\n".join(prefix + line if line else line for line in text.splitlines())
-
-
 def _load_manifest(path: Path) -> dict:
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
@@ -96,6 +111,13 @@ def _load_manifest(path: Path) -> dict:
 def _save_manifest(path: Path, manifest: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def _cleanup_sidecars(output: Path) -> None:
+    for suffix in (".conflict", ".pending"):
+        p = output.with_name(output.name + suffix)
+        if p.exists():
+            p.unlink()
 
 
 def _write_guarded(output: Path, content: str, manifest: dict, project: Path) -> dict:
@@ -124,20 +146,47 @@ def _write_guarded(output: Path, content: str, manifest: dict, project: Path) ->
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(content, encoding="utf-8", newline="\n")
-    files[rel] = {"sha256": new_hash, "updated_at": datetime.now().isoformat(timespec="seconds")}
+    files[rel] = {"sha256": new_hash}
+    _cleanup_sidecars(output)
     return {"output": rel, "status": "written"}
 
 
-def _sync_dir(adapter: dict, rule_files: list[Path], project: Path, manifest: dict) -> list:
+def _prune_managed(out_dir: Path, managed: set[str], manifest: dict, project: Path) -> list[str]:
+    """清理不再由 agent-kit 托管的旧文件（源规则被删除/重命名）。"""
+    prefix = out_dir.relative_to(project).as_posix().rstrip("/") + "/"
+    files = manifest.setdefault("files", {})
+    removed = []
+    for rel in list(files):
+        if rel.startswith(prefix) and rel not in managed:
+            p = project / rel
+            if p.exists():
+                p.unlink()
+            del files[rel]
+            removed.append(rel)
+    return removed
+
+
+def _sync_dir(adapter: dict, topic_files: list[tuple[Path, str]], project: Path, manifest: dict, use_symlink: bool) -> list:
     out_dir = project / adapter["output"]
     results = []
-    for f in rule_files:
+    managed: set[str] = set()
+    for f, dest_name in topic_files:
         if not f.exists():
             continue
-        rel = f.relative_to(AGENT_KIT).as_posix()
-        dest = out_dir / rel
-        results.append(_write_guarded(dest, f.read_text(encoding="utf-8"), manifest, project))
-    results.append(_write_guarded(out_dir / "README.md", ANTIGRAVITY_README, manifest, project))
+        dest = out_dir / dest_name
+        rel = dest.relative_to(project).as_posix()
+        managed.add(rel)
+        if use_symlink:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.is_symlink() or dest.exists():
+                dest.unlink()
+            dest.symlink_to(os.path.relpath(f, dest.parent))
+            manifest.setdefault("files", {})[rel] = {"symlink": True}
+            results.append({"output": rel, "status": "symlink"})
+        else:
+            results.append(_write_guarded(dest, f.read_text(encoding="utf-8"), manifest, project))
+    for rel in _prune_managed(out_dir, managed, manifest, project):
+        results.append({"output": rel, "status": "removed"})
     return results
 
 
@@ -151,15 +200,16 @@ def _ensure_gitignore(project: Path) -> None:
     with gi.open("a", encoding="utf-8", newline="\n") as f:
         if lines and lines[-1].strip() != "":
             f.write("\n")
-        f.write("# agent-kit 生成的同步产物（不入库）\n")
+        f.write("# agent-kit 生成的内部状态（不入库；规则产物 AGENTS.md / .agents/rules / .codebuddy/rules 正常入库）\n")
         for n in missing:
             f.write(n + "\n")
 
 
 def sync_project(project: Path, config: dict) -> dict:
     stacks = detect_stacks(project)
-    rule_files = collect_rule_files(config, stacks)
-    rules_text = build_rules_text(rule_files)
+    entry_files = collect_entry_files(config)
+    topic_files = collect_topic_files(config, stacks)
+    entry_text = build_rules_text(entry_files)
 
     work_dir = project / config["work_dir"]
     state_dir = project / config["state_dir"]
@@ -168,41 +218,64 @@ def sync_project(project: Path, config: dict) -> dict:
     state_dir.mkdir(parents=True, exist_ok=True)
 
     manifest = _load_manifest(manifest_file)
-    variables = {
-        "GENERATED_AT": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "PROJECT_NAME": project.name,
-        "STACKS": ", ".join(stacks),
-    }
+    use_symlink = os.name != "nt"
 
     results = []
     for adapter in config["adapters"].values():
         mode = adapter["mode"]
-        if mode == "sync_dir":
-            results.extend(_sync_dir(adapter, rule_files, project, manifest))
-            continue
-        output = project / adapter["output"]
         if mode == "concat":
-            text = GENERATED_BANNER + "\n\n" + rules_text + "\n"
-        elif mode == "template":
-            tpl = AGENT_KIT / adapter["template"]
-            text = render_template(tpl, {**variables, "RULES": _indent(rules_text, "    ")})
+            text = GENERATED_BANNER + "\n\n" + entry_text + "\n"
+            output = project / adapter["output"]
+            results.append(_write_guarded(output, text, manifest, project))
+            n_lines = text.count("\n") + 1
+            if n_lines > MAX_ENTRY_LINES:
+                print(f"警告：常驻入口 {adapter['output']} 达 {n_lines} 行，超过 {MAX_ENTRY_LINES} 行限制，请精简 core_files。", file=sys.stderr)
+        elif mode == "sync_dir":
+            results.extend(_sync_dir(adapter, topic_files, project, manifest, use_symlink))
         else:
             print(f"跳过未知模式：{mode}（adapter={adapter}）", file=sys.stderr)
-            continue
-        results.append(_write_guarded(output, text, manifest, project))
 
     _save_manifest(manifest_file, manifest)
     _ensure_gitignore(project)
     return {"stacks": stacks, "results": results}
 
 
+def _git_remote_url(project: Path) -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(project), "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    except OSError:
+        pass
+    return None
+
+
+def _project_id(project: Path) -> str:
+    url = _git_remote_url(project)
+    if url:
+        n = re.sub(r"^https?://", "", url).rstrip("/")
+        n = re.sub(r"^git@", "", n).replace(":", "/")
+        return n[:-4] if n.endswith(".git") else n
+    return "local:" + hashlib.sha256(str(project.resolve()).encode("utf-8")).hexdigest()[:12]
+
+
 def register_project(project: Path) -> None:
     LOCAL_REGISTRY.parent.mkdir(parents=True, exist_ok=True)
     data = json.loads(LOCAL_REGISTRY.read_text(encoding="utf-8")) if LOCAL_REGISTRY.exists() else {}
     projects = data.setdefault("projects", [])
-    p = str(project)
-    if p not in projects:
-        projects.append(p)
+    pid = _project_id(project)
+    path = str(project)
+    exists = any(
+        (isinstance(p, dict) and p.get("id") == pid) or (isinstance(p, str) and p == path)
+        for p in projects
+    )
+    if not exists:
+        projects.append({"id": pid, "path": path})
     LOCAL_REGISTRY.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
@@ -224,11 +297,15 @@ def _load_registry() -> list[str]:
     if not LOCAL_REGISTRY.exists():
         return []
     data = json.loads(LOCAL_REGISTRY.read_text(encoding="utf-8"))
-    return data.get("projects", [])
+    out = []
+    for p in data.get("projects", []):
+        out.append(p.get("path", "") if isinstance(p, dict) else p)
+    return out
 
 
 def _print_summary(project: Path, result: dict) -> None:
-    print(f"[{project}] 技术栈: {', '.join(result['stacks'])}")
+    stacks = ", ".join(result["stacks"]) if result["stacks"] else "（未识别，需确认）"
+    print(f"[{project}] 技术栈: {stacks}")
     for r in result["results"]:
         print(f"  - [{r['status']:8s}] {r['output']}")
 

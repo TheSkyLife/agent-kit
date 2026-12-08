@@ -1,0 +1,19 @@
+#!/bin/sh
+# agent-kit post-merge：拉取合并后刷新本机已登记项目的产物。失败不阻断合并，日志写 local/sync.log。
+# 由 doctor.py --install-hooks 安装，__AGENT_KIT__ 会被替换为实际路径。
+
+AGENT_KIT="__AGENT_KIT__"
+
+if [ ! -f "$AGENT_KIT/scripts/sync.py" ]; then
+    exit 0
+fi
+
+LOG="$AGENT_KIT/local/sync.log"
+
+(
+    echo "[$(date '+%F %T')] post-merge 开始"
+    uv --directory "$AGENT_KIT" run python "$AGENT_KIT/scripts/sync.py" --all >>"$LOG" 2>&1
+    echo "[$(date '+%F %T')] post-merge 结束"
+) >>"$LOG" 2>&1 &
+
+exit 0
