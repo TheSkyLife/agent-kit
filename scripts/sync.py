@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
@@ -33,7 +32,6 @@ LOCAL_REGISTRY = AGENT_KIT / "local" / "registry.json"
 STACK_DETECTORS = [
     ("web", ["package.json"]),
     ("python", ["pyproject.toml", "requirements.txt", "setup.py"]),
-    ("data", ["notebooks", "data"]),
 ]
 
 GENERATED_BANNER = "<!-- 本文件由 agent-kit 自动生成，勿手改。修改 agent-kit 的 core/ 后提交即自动更新。 -->"
@@ -71,7 +69,11 @@ def load_preferences() -> str:
 
 
 def detect_stacks(project: Path) -> list[str]:
-    return [name for name, markers in STACK_DETECTORS if any((project / m).exists() for m in markers)]
+    stacks = [name for name, markers in STACK_DETECTORS if any((project / m).exists() for m in markers)]
+    # data：有 notebooks/ 目录或 Jupyter 笔记本才判，裸 data/ 目录不误判
+    if (project / "notebooks").is_dir() or list(project.glob("*.ipynb")):
+        stacks.append("data")
+    return stacks
 
 
 def collect_entry_files(config: dict) -> list[Path]:
@@ -130,6 +132,11 @@ def _write_guarded(output: Path, content: str, manifest: dict, project: Path) ->
 
     if output.exists():
         current_hash = _sha256(output.read_text(encoding="utf-8"))
+        if current_hash == new_hash:
+            # 内容与待写入完全一致（如机器 B 拉取后本机无 manifest）：直接补录，不误报冲突
+            files[rel] = {"sha256": new_hash}
+            _cleanup_sidecars(output)
+            return {"output": rel, "status": "unchanged"}
         recorded_hash = entry.get("sha256") if entry else None
         if recorded_hash is None or current_hash != recorded_hash:
             # 漂移：产物被外部修改或来源未知，不覆盖
@@ -168,7 +175,7 @@ def _prune_managed(out_dir: Path, managed: set[str], manifest: dict, project: Pa
     return removed
 
 
-def _sync_dir(adapter: dict, topic_files: list[tuple[Path, str]], project: Path, manifest: dict, use_symlink: bool) -> list:
+def _sync_dir(adapter: dict, topic_files: list[tuple[Path, str]], project: Path, manifest: dict) -> list:
     out_dir = project / adapter["output"]
     results = []
     managed: set[str] = set()
@@ -176,35 +183,37 @@ def _sync_dir(adapter: dict, topic_files: list[tuple[Path, str]], project: Path,
         if not f.exists():
             continue
         dest = out_dir / dest_name
-        rel = dest.relative_to(project).as_posix()
-        managed.add(rel)
-        if use_symlink:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if dest.is_symlink() or dest.exists():
-                dest.unlink()
-            dest.symlink_to(os.path.relpath(f, dest.parent))
-            manifest.setdefault("files", {})[rel] = {"symlink": True}
-            results.append({"output": rel, "status": "symlink"})
-        else:
-            results.append(_write_guarded(dest, f.read_text(encoding="utf-8"), manifest, project))
+        managed.add(dest.relative_to(project).as_posix())
+        # 规则目录随业务项目入库共享，统一受控拷贝（真实文本文件，跨平台/多机不产生死链）
+        results.append(_write_guarded(dest, f.read_text(encoding="utf-8"), manifest, project))
     for rel in _prune_managed(out_dir, managed, manifest, project):
         results.append({"output": rel, "status": "removed"})
     return results
 
 
-def _ensure_gitignore(project: Path) -> None:
+def _ensure_gitignore(project: Path, config: dict) -> None:
     gi = project / ".gitignore"
     lines = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
-    needed = [".agent-state/", ".agent-kit/"]
-    missing = [n for n in needed if n not in lines]
-    if not missing:
+    mode = config.get("state_sync", "local")
+    # 移除旧的 agent-kit 状态条目与其注释行，按当前 state_sync 模式重加
+    cleaned = [
+        ln
+        for ln in lines
+        if ln.strip() not in (".agent-state/", ".agent-kit/")
+        and not ln.strip().startswith("# agent-kit 生成")
+    ]
+    entries = [".agent-kit/"] + ([".agent-state/"] if mode == "local" else [])
+    missing = [n for n in entries if n not in cleaned]
+    if cleaned == lines and not missing:
         return
-    with gi.open("a", encoding="utf-8", newline="\n") as f:
-        if lines and lines[-1].strip() != "":
-            f.write("\n")
-        f.write("# agent-kit 生成的内部状态（不入库；规则产物 AGENTS.md / .agents/rules / .codebuddy/rules 正常入库）\n")
+    out = "\n".join(cleaned).rstrip("\n")
+    if out:
+        out += "\n\n"
+    if missing:
+        out += "# agent-kit 生成的内部状态（不入库；规则产物 AGENTS.md / .agents/rules / .codebuddy/rules 正常入库）\n"
         for n in missing:
-            f.write(n + "\n")
+            out += n + "\n"
+    gi.write_text(out, encoding="utf-8", newline="\n")
 
 
 def _ensure_gitattributes(project: Path) -> None:
@@ -227,7 +236,6 @@ def sync_project(project: Path, config: dict) -> dict:
     state_dir.mkdir(parents=True, exist_ok=True)
 
     manifest = _load_manifest(manifest_file)
-    use_symlink = os.name != "nt"
 
     results = []
     for adapter in config["adapters"].values():
@@ -240,12 +248,12 @@ def sync_project(project: Path, config: dict) -> dict:
             if n_lines > MAX_ENTRY_LINES:
                 print(f"警告：常驻入口 {adapter['output']} 达 {n_lines} 行，超过 {MAX_ENTRY_LINES} 行限制，请精简 core_files。", file=sys.stderr)
         elif mode == "sync_dir":
-            results.extend(_sync_dir(adapter, topic_files, project, manifest, use_symlink))
+            results.extend(_sync_dir(adapter, topic_files, project, manifest))
         else:
             print(f"跳过未知模式：{mode}（adapter={adapter}）", file=sys.stderr)
 
     _save_manifest(manifest_file, manifest)
-    _ensure_gitignore(project)
+    _ensure_gitignore(project, config)
     _ensure_gitattributes(project)
     return {"stacks": stacks, "results": results}
 
@@ -280,10 +288,10 @@ def register_project(project: Path) -> None:
     projects = data.setdefault("projects", [])
     pid = _project_id(project)
     path = str(project)
-    exists = any(
-        (isinstance(p, dict) and p.get("id") == pid) or (isinstance(p, str) and p == path)
-        for p in projects
-    )
+    # 迁移旧格式：纯字符串路径 → {"id": ..., "path": ...}
+    projects = [{"id": _project_id(Path(p)), "path": p} if isinstance(p, str) else p for p in projects]
+    data["projects"] = projects
+    exists = any(isinstance(p, dict) and (p.get("id") == pid or p.get("path") == path) for p in projects)
     if not exists:
         projects.append({"id": pid, "path": path})
     LOCAL_REGISTRY.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")

@@ -71,3 +71,68 @@ def test_ensure_gitattributes_respects_existing(tmp_path: Path) -> None:
     (tmp_path / ".gitattributes").write_text("# custom\n", encoding="utf-8")
     sync._ensure_gitattributes(tmp_path)
     assert (tmp_path / ".gitattributes").read_text(encoding="utf-8") == "# custom\n"
+
+
+def test_write_guarded_unchanged_when_identical(tmp_path: Path) -> None:
+    # 机器 B 拉取后本机无 manifest，但文件内容与待写入一致：应补录 manifest 而不报冲突
+    project = tmp_path
+    out = project / "AGENTS.md"
+    out.write_text("same content", encoding="utf-8")
+    manifest: dict = {"files": {}}
+    r = sync._write_guarded(out, "same content", manifest, project)
+    assert r["status"] == "unchanged"
+    assert not (project / "AGENTS.md.conflict").exists()
+    assert not (project / "AGENTS.md.pending").exists()
+    assert manifest["files"]["AGENTS.md"]["sha256"] == sync._sha256("same content")
+
+
+def test_ensure_gitignore_tracked_state(tmp_path: Path) -> None:
+    config = sync.load_config()
+    config["state_sync"] = "tracked"
+    sync._ensure_gitignore(tmp_path, config)
+    text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert ".agent-kit/" in text
+    assert ".agent-state/" not in text  # tracked 模式不隔离交接状态
+
+
+def test_ensure_gitignore_cleans_old_comment_and_idempotent(tmp_path: Path) -> None:
+    # 旧版曾留下孤儿注释，须被清理且不累积；重复运行幂等
+    (tmp_path / ".gitignore").write_text(
+        "# Python\n__pycache__/\n\n# agent-kit 生成的同步产物（不入库）\n.agent-state/\n.agent-kit/\n",
+        encoding="utf-8",
+    )
+    config = sync.load_config()
+    sync._ensure_gitignore(tmp_path, config)
+    text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert "# agent-kit 生成的同步产物（不入库）" not in text
+    assert text.count("# agent-kit 生成") == 1
+    assert text.count(".agent-kit/") == 1
+    assert text.count(".agent-state/") == 1
+    before = text
+    sync._ensure_gitignore(tmp_path, config)
+    assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == before
+
+
+def test_detect_stacks_data_not_bare_dir(tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    assert "data" not in sync.detect_stacks(tmp_path)  # 裸 data/ 目录不误判
+
+
+def test_detect_stacks_data_notebooks(tmp_path: Path) -> None:
+    (tmp_path / "notebooks").mkdir()
+    assert "data" in sync.detect_stacks(tmp_path)
+
+
+def test_register_project_migrates_old_format(tmp_path: Path, monkeypatch) -> None:
+    import json
+    reg = tmp_path / "registry.json"
+    old_proj = tmp_path / "old"
+    old_proj.mkdir()
+    reg.write_text(json.dumps({"projects": [str(old_proj)]}), encoding="utf-8")
+    monkeypatch.setattr(sync, "LOCAL_REGISTRY", reg)
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    sync.register_project(proj)
+    data = json.loads(reg.read_text(encoding="utf-8"))
+    assert all(isinstance(p, dict) and "id" in p and "path" in p for p in data["projects"])
+    assert any(p["path"] == str(old_proj) for p in data["projects"])  # 旧路径保留并升级

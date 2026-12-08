@@ -26,8 +26,8 @@ LEAK_PATTERNS = [
     (re.compile(r"/(?:Users|home)/[^\s\"']+"), "Unix 家目录绝对路径"),
 ]
 
-# tests/ 排除：单测夹具含故意伪造的密钥/路径，扫它会产生误报并阻断提交
-EXCLUDED_DIRS = {".git", ".agent-kit", ".agent-state", ".venv", "venv", "node_modules", "__pycache__", "local", "tests"}
+# 本地缓存/依赖目录排除；tests/ 不再整体排除，夹具里的假密钥用行内 `# leak-ignore` 标记豁免
+EXCLUDED_DIRS = {".git", ".agent-kit", ".agent-state", ".venv", "venv", "node_modules", "__pycache__", "local"}
 
 HOOK_NAMES = ("post-commit", "post-merge", "pre-commit")
 
@@ -69,13 +69,18 @@ def _check_gitattributes_lf() -> tuple[bool, str]:
 
 
 def _check_local_gitignored() -> tuple[bool, str]:
-    gi = AGENT_KIT / ".gitignore"
-    if not gi.exists():
-        return (False, ".gitignore 缺失")
-    text = gi.read_text(encoding="utf-8")
-    if "local/" in text:
-        return (True, "local/ 已被 .gitignore 忽略")
-    return (False, "local/ 未被 .gitignore 忽略（存在泄露风险）")
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(AGENT_KIT), "check-ignore", "-q", "local/registry.json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if out.returncode == 0:
+            return (True, "local/ 已被 Git 忽略（check-ignore 校验通过）")
+        return (False, "local/ 未被 Git 忽略（local/.gitignore 可能缺失，存在泄露风险）")
+    except OSError:
+        return (False, "无法执行 git check-ignore")
 
 
 def _check_local_env() -> tuple[bool, str]:
@@ -166,6 +171,8 @@ def check_leaks(project: Path) -> int:
         if not p.exists():
             continue
         for lineno, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if "leak-ignore" in line.lower():
+                continue  # 显式豁免标记（如单测夹具中的伪造密钥/路径）
             for pattern, label in LEAK_PATTERNS:
                 if pattern.search(line):
                     rel = p.relative_to(project).as_posix()

@@ -17,6 +17,15 @@ import sync as sync_mod  # noqa: E402
 mcp = MCPServer("agent-kit")
 
 
+def _state_dir(project: Path) -> Path:
+    """交接状态目录：local/tracked 存项目内 .agent-state/；external 存配置的外部目录（按 project_id 分桶）。"""
+    config = sync_mod.load_config()
+    if config.get("state_sync") == "external" and config.get("external_state_dir"):
+        root = Path(config["external_state_dir"]).expanduser().resolve()
+        return root / sync_mod._project_id(project) / ".agent-state"
+    return project / ".agent-state"
+
+
 @mcp.tool()
 def init_project(project_path: str) -> str:
     """把空白业务项目接入 agent-kit：识别技术栈，生成四端配置与隐式交接目录。"""
@@ -37,7 +46,7 @@ def init_project(project_path: str) -> str:
 def get_handoff(project_path: str) -> str:
     """读取项目的隐式交接（.agent-state/ 下的 HANDOFF/DECISIONS/SPEC）与个人偏好。"""
     project = Path(project_path).expanduser().resolve()
-    state = project / ".agent-state"
+    state = _state_dir(project)
     parts = []
     prefs = sync_mod.load_preferences()
     if prefs:
@@ -53,7 +62,7 @@ def get_handoff(project_path: str) -> str:
 def save_handoff(project_path: str, handoff: str = "", decisions: str = "", spec: str = "") -> str:
     """写入项目隐式交接：handoff / spec 覆写，decisions 追加（带时间戳分隔）。"""
     project = Path(project_path).expanduser().resolve()
-    state = project / ".agent-state"
+    state = _state_dir(project)
     state.mkdir(parents=True, exist_ok=True)
     written = []
     if handoff:
@@ -77,15 +86,22 @@ def save_handoff(project_path: str, handoff: str = "", decisions: str = "", spec
 
 @mcp.tool()
 def get_rules(topic: str) -> str:
-    """按关键词拉取规则正文（core/ 或 packs/），未命中返回索引；关键词双向匹配。"""
+    """按关键词拉取规则正文（core/ 或 packs/），未命中返回索引；命中 pack 会附带 golden/ 黄金样本路径。"""
     index = sync_mod.AGENT_KIT / "INDEX.md"
     if not index.exists():
         return "（INDEX.md 不存在）"
     mapping = sync_mod.parse_index(index)
-    t = topic.lower()
+    t = topic.strip().lower()
+    if not t:
+        return sync_mod.read_index_help(index)
+    allow_reverse = len(t) >= 2  # 短关键词禁用反向 t in k，避免单字符/空串全量命中
     matched = []
     for keywords, path in mapping:
-        if any(k.lower() in t or t in k.lower() for k in keywords):
+        if allow_reverse:
+            hit = any(k.lower() in t or t in k.lower() for k in keywords)
+        else:
+            hit = any(k.lower() in t for k in keywords)
+        if hit:
             matched.append(path)
     seen: set[str] = set()
     matched = [p for p in matched if not (p in seen or seen.add(p))]
@@ -94,8 +110,16 @@ def get_rules(topic: str) -> str:
     out = []
     for rel in matched:
         f = sync_mod.AGENT_KIT / rel
-        if f.exists():
-            out.append(f"===== {rel} =====\n{f.read_text(encoding='utf-8')}")
+        if not f.exists():
+            continue
+        out.append(f"===== {rel} =====\n{f.read_text(encoding='utf-8')}")
+        golden_dir = f.parent / "golden"
+        if golden_dir.is_dir():
+            samples = sorted(p.name for p in golden_dir.iterdir() if p.is_file())
+            if samples:
+                parent = rel.rsplit("/", 1)[0]
+                paths = ", ".join(f"{parent}/golden/{s}" for s in samples)
+                out.append(f"（黄金样本：{paths}，可按需读取参考实现）")
     return "\n\n".join(out)
 
 

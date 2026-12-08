@@ -10,9 +10,9 @@
 
 - `mcp_server/`：MCP 工具（init_project / get_handoff / save_handoff / get_rules）
 - `core/`：通用规则（隐式协议 / 工作流 / 整洁代码 / 路由）
-- `packs/`：技术栈规则包（python-backend / data-analysis / web-frontend）
-- `adapters/`：四端适配配置与模板
-- `hooks/`：git post-commit 静默同步 + pre-commit 防泄漏
+- `packs/`：技术栈规则包（python-backend / data-analysis / web-frontend，含 golden/ 黄金样本）
+- `adapters/`：四端适配配置（targets.yaml）
+- `hooks/`：git post-commit / post-merge 静默同步 + pre-commit 防泄漏与索引刷新
 - `scripts/`：sync.py / doctor.py / index_gen.py
 - `local/`：本地与机密（物理隔离，不入库）
 
@@ -22,8 +22,17 @@
 
 ```bash
 uv sync
-uv run python scripts/doctor.py --install-hooks
+uv run python scripts/doctor.py --init
 ```
+
+初始化会：生成 local/.env、安装三个 git 钩子（pre-commit / post-commit / post-merge）、输出本机 MCP 挂载片段并自检环境。
+
+## 产物路径
+
+- 根级 `AGENTS.md`：Codex / Antigravity / Workbuddy 共用常驻入口（≤150 行）
+- `.agents/rules/`：Antigravity 规则目录（随项目入库共享）
+- `.codebuddy/rules/`：Workbuddy 规则目录（随项目入库共享）
+- DeepSeek harness：走 MCP 网关（get_rules / get_handoff），不生成项目级文件
 
 ## 规则语言
 

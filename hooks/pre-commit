@@ -1,5 +1,5 @@
 #!/bin/sh
-# agent-kit pre-commit：提交前防泄漏扫描（扫描当前提交所在的仓库）。命中即阻断（退出非 0）。
+# agent-kit pre-commit：①防泄漏扫描（当前提交仓库）；②在 agent-kit 仓库内提交时刷新 INDEX.md 并纳入本次提交。
 # 由 doctor.py --install-hooks 安装，__AGENT_KIT__ 会被替换为实际路径。
 
 AGENT_KIT="__AGENT_KIT__"
@@ -11,4 +11,17 @@ fi
 # 扫描当前提交所在的仓库（而非 agent-kit 自身）
 PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || echo '.')"
 
+# ① 防泄漏扫描（命中即阻断）
 uv --directory "$AGENT_KIT" run python "$AGENT_KIT/scripts/doctor.py" --check-leaks --project "$PROJECT"
+rc=$?
+if [ $rc -ne 0 ]; then
+    exit $rc
+fi
+
+# ② 仅在 agent-kit 仓库内提交时，刷新 INDEX.md 并纳入本次提交（保证 core/packs 变化时索引同步入库）
+if [ "$(git -C "$AGENT_KIT" rev-parse --show-toplevel 2>/dev/null)" = "$PROJECT" ]; then
+    uv --directory "$AGENT_KIT" run python "$AGENT_KIT/scripts/index_gen.py"
+    git add "$AGENT_KIT/INDEX.md"
+fi
+
+exit 0

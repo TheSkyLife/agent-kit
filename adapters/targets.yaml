@@ -10,6 +10,14 @@
 state_dir: .agent-state
 work_dir: .agent-kit
 
+# 多机交接状态同步策略（FR-8）：
+#   local    - .agent-state/ 写入 .gitignore（不入库，默认单机）
+#   tracked  - .agent-state/ 随业务项目入库共享（个人单仓）
+#   external - 状态存外部 Git 仓库/分支（Phase 2，本阶段仅预留 external_state_dir 接口）
+state_sync: local
+# 仅 state_sync=external 时生效：外部状态目录（绝对路径）
+# external_state_dir: ""
+
 # 常驻入口规则：concat 进根级 AGENTS.md，控制在 ≤150 行
 core_files:
   - core/implicit-protocol.md

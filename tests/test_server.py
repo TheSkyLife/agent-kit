@@ -46,3 +46,19 @@ def test_get_rules_bidirectional_match() -> None:
 def test_get_rules_miss_returns_index() -> None:
     r = server.get_rules("不存在的主题xyz")
     assert "agent-kit 规则索引" in r
+
+
+def test_get_rules_empty_topic_returns_index() -> None:
+    r = server.get_rules("")
+    assert "规则索引" in r  # 返回索引
+    assert "=====" not in r  # 空串不吐规则正文（无正文分隔符）
+
+
+def test_get_rules_short_topic_no_reverse_match() -> None:
+    r = server.get_rules("s")
+    assert "agent-kit 规则索引" in r  # 单字符不触发反向全量匹配
+
+
+def test_get_rules_pack_includes_golden() -> None:
+    r = server.get_rules("fastapi")
+    assert "golden" in r  # 命中 pack 附带黄金样本路径
