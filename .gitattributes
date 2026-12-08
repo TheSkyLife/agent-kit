@@ -1,0 +1,13 @@
+# 统一行尾 LF，防止 Windows CRLF 污染跨平台文件
+* text=auto eol=lf
+
+# 二进制文件不做行尾转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.whl binary
+*.pyc binary

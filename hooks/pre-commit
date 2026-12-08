@@ -1,0 +1,11 @@
+#!/bin/sh
+# agent-kit pre-commit：提交前防泄漏扫描。命中即阻断（退出非 0）。
+# 由 doctor.py --install-hooks 安装，__AGENT_KIT__ 会被替换为实际路径。
+
+AGENT_KIT="__AGENT_KIT__"
+
+if [ ! -f "$AGENT_KIT/scripts/doctor.py" ]; then
+    exit 0
+fi
+
+uv --directory "$AGENT_KIT" run python "$AGENT_KIT/scripts/doctor.py" --check-leaks

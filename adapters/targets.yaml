@@ -1,0 +1,38 @@
+# agent-kit 四端适配配置。sync.py 依据本文件生成各端产物。
+# 只改本文件与模板，不改生成的产物本身。
+
+# 相对业务项目根的路径
+state_dir: .agent-state
+work_dir: .agent-kit
+
+# 默认按顺序拼接的 core 规则（相对 agent-kit 根）
+core_files:
+  - core/implicit-protocol.md
+  - core/workflow.md
+  - core/clean-code.md
+  - core/routing.md
+
+# 技术栈 -> 追加的 pack（相对 agent-kit 根）
+pack_map:
+  python: [packs/python-backend.md]
+  data: [packs/data-analysis.md]
+  web: [packs/web-frontend.md]
+
+adapters:
+  codex:
+    label: Codex
+    mode: concat
+    output: AGENTS.md
+  workbuddy:
+    label: Workbuddy
+    mode: concat
+    output: WORKBUDDY.md
+  deepseek-harness:
+    label: DeepSeek Harness
+    mode: template
+    output: .agent-kit/deepseek-harness.yaml
+    template: adapters/deepseek-harness.yaml.tpl
+  antigravity:
+    label: Antigravity
+    mode: sync_dir
+    output: .agent-kit/antigravity

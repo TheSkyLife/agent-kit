@@ -1,0 +1,20 @@
+# agent-kit 规则索引
+
+`get_rules` 按关键词在此索引中路由，再按需拉取正文。索引保持轻量。
+
+## core（通用规则，所有技术栈适用）
+
+| 关键词 | 文件 | 说明 |
+|--------|------|------|
+| 整洁 / clean / 代码风格 / 规范 | core/clean-code.md | 整洁代码规范（clean-code） |
+| 交接 / handoff / 上下文 / 状态 | core/implicit-protocol.md | 隐式交接协议（implicit protocol） |
+| 路由 / routing / 分派 / 意图 | core/routing.md | 意图路由（routing） |
+| 工作流 / 流程 / workflow | core/workflow.md | 标准工作流（workflow） |
+
+## packs（技术栈规则包）
+
+| 关键词 | 文件 | 说明 |
+|--------|------|------|
+| 数据 / 分析 / pandas / sql / 报表 / 指标 | packs/data-analysis.md | 数据分析规则包（data-analysis） |
+| python / 后端 / backend / pytest / 接口 | packs/python-backend.md | Python 后端规则包（python-backend） |
+| 前端 / web / react / vue / typescript / 组件 | packs/web-frontend.md | Web 前端规则包（web-frontend） |

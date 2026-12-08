@@ -1,0 +1,17 @@
+[project]
+name = "agent-kit"
+version = "0.1.0"
+description = "个人团队跨平台 Agent 开发框架：MCP 工具 + 隐式交接 + 静默同步"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=2.0.0",
+    "pyyaml>=6.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

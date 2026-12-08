@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# 环境与本地机密
+.env
+.DS_Store
+Thumbs.db
+
+# 注意：local/ 不在此处忽略，由 local/.gitignore 自行隔离
+# （若在此忽略 local/，则 local/.gitignore 里的 ! 反选会失效）

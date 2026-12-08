@@ -1,0 +1,4 @@
+# local/ 物理隔离：仅提交模板，其余本地/机密文件一律不入库
+*
+!.gitignore
+!.env.example

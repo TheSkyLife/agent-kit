@@ -1,0 +1,83 @@
+"""agent-kit MCP 服务：init_project / get_handoff / save_handoff / get_rules。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from mcp.server.mcpserver import MCPServer
+
+AGENT_KIT = Path(__file__).resolve().parents[1]
+SCRIPTS = AGENT_KIT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import sync as sync_mod  # noqa: E402
+
+mcp = MCPServer("agent-kit")
+
+
+@mcp.tool()
+def init_project(project_path: str) -> str:
+    """把空白业务项目接入 agent-kit：识别技术栈，生成四端配置与隐式交接目录。"""
+    project = Path(project_path).expanduser().resolve()
+    project.mkdir(parents=True, exist_ok=True)
+    config = sync_mod.load_config()
+    result = sync_mod.sync_project(project, config)
+    sync_mod.register_project(project)
+    lines = [f"已接入 agent-kit：{project}", f"技术栈：{', '.join(result['stacks'])}"]
+    for r in result["results"]:
+        lines.append(f"  [{r['status']}] {r['output']}")
+    lines.append("提示：交接读 get_handoff，规则读 get_rules，收尾 save_handoff。")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def get_handoff(project_path: str) -> str:
+    """读取项目的隐式交接（.agent-state/ 下的 HANDOFF/DECISIONS/SPEC）。"""
+    project = Path(project_path).expanduser().resolve()
+    state = project / ".agent-state"
+    parts = []
+    for name in ("HANDOFF.md", "DECISIONS.md", "SPEC.md"):
+        f = state / name
+        if f.exists():
+            parts.append(f"===== {name} =====\n{f.read_text(encoding='utf-8')}")
+    return "\n\n".join(parts) if parts else "（无交接记录）"
+
+
+@mcp.tool()
+def save_handoff(project_path: str, handoff: str = "", decisions: str = "") -> str:
+    """把未竟事项/决策写入项目隐式交接（.agent-state/）。"""
+    project = Path(project_path).expanduser().resolve()
+    state = project / ".agent-state"
+    state.mkdir(parents=True, exist_ok=True)
+    written = []
+    if handoff:
+        (state / "HANDOFF.md").write_text(handoff, encoding="utf-8", newline="\n")
+        written.append("HANDOFF.md")
+    if decisions:
+        (state / "DECISIONS.md").write_text(decisions, encoding="utf-8", newline="\n")
+        written.append("DECISIONS.md")
+    return "已写入 " + (", ".join(written) if written else "（未提供内容，无写入）")
+
+
+@mcp.tool()
+def get_rules(topic: str) -> str:
+    """按关键词拉取规则正文（core/ 或 packs/），未命中返回索引。"""
+    index = sync_mod.AGENT_KIT / "INDEX.md"
+    if not index.exists():
+        return "（INDEX.md 不存在）"
+    mapping = sync_mod.parse_index(index)
+    t = topic.lower()
+    matched = [path for keywords, path in mapping if any(k.lower() in t for k in keywords)]
+    if not matched:
+        return sync_mod.read_index_help(index)
+    out = []
+    for rel in matched:
+        f = sync_mod.AGENT_KIT / rel
+        if f.exists():
+            out.append(f"===== {rel} =====\n{f.read_text(encoding='utf-8')}")
+    return "\n\n".join(out)
+
+
+if __name__ == "__main__":
+    mcp.run()
