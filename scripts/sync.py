@@ -40,6 +40,8 @@ GENERATED_BANNER = "<!-- 本文件由 agent-kit 自动生成，勿手改。修�
 
 MAX_ENTRY_LINES = 150
 
+GITATTRIBUTES_CONTENT = "# 统一行尾 LF，防止 Windows CRLF 污染跨平台文件\n* text=auto eol=lf\n"
+
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -205,6 +207,13 @@ def _ensure_gitignore(project: Path) -> None:
             f.write(n + "\n")
 
 
+def _ensure_gitattributes(project: Path) -> None:
+    """确保业务项目锁定 LF 行尾，避免 checkout 时 CRLF 转换导致漂移误报。已有则尊重不覆盖。"""
+    ga = project / ".gitattributes"
+    if not ga.exists():
+        ga.write_text(GITATTRIBUTES_CONTENT, encoding="utf-8", newline="\n")
+
+
 def sync_project(project: Path, config: dict) -> dict:
     stacks = detect_stacks(project)
     entry_files = collect_entry_files(config)
@@ -237,6 +246,7 @@ def sync_project(project: Path, config: dict) -> dict:
 
     _save_manifest(manifest_file, manifest)
     _ensure_gitignore(project)
+    _ensure_gitattributes(project)
     return {"stacks": stacks, "results": results}
 
 

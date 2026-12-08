@@ -58,4 +58,16 @@ def test_sync_project_generates(tmp_path: Path) -> None:
     assert (tmp_path / ".agents" / "rules" / "python-backend.md").exists()
     assert (tmp_path / ".codebuddy" / "rules" / "routing.md").exists()
     assert ".agent-state/" in (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert "eol=lf" in (tmp_path / ".gitattributes").read_text(encoding="utf-8")
     assert result["stacks"] == ["python"]
+
+
+def test_ensure_gitattributes_created(tmp_path: Path) -> None:
+    sync._ensure_gitattributes(tmp_path)
+    assert "eol=lf" in (tmp_path / ".gitattributes").read_text(encoding="utf-8")
+
+
+def test_ensure_gitattributes_respects_existing(tmp_path: Path) -> None:
+    (tmp_path / ".gitattributes").write_text("# custom\n", encoding="utf-8")
+    sync._ensure_gitattributes(tmp_path)
+    assert (tmp_path / ".gitattributes").read_text(encoding="utf-8") == "# custom\n"
