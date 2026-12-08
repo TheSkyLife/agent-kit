@@ -2,6 +2,9 @@
 # agent-kit post-commit：提交后后台静默同步四端产物。失败不阻断提交，日志写 local/sync.log。
 # 由 doctor.py --install-hooks 安装，__AGENT_KIT__ 会被替换为实际路径。
 
+# macOS 桌面应用 / GUI Git 客户端 / IDE 提交时不继承 shell PATH，补齐 Homebrew 与用户本地产物路径避免找不到 uv
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+
 AGENT_KIT="__AGENT_KIT__"
 
 if [ ! -f "$AGENT_KIT/scripts/sync.py" ]; then

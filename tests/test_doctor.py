@@ -40,3 +40,108 @@ def test_check_leaks_ignores_marked_line(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_fake.py").write_text("api_key = 'abcdefgh12345678'  # leak-ignore\n", encoding="utf-8")  # leak-ignore
     assert doctor.check_leaks(tmp_path) == 0
+
+
+# ---- macOS / 跨平台专项 ----
+
+
+def test_check_leaks_detects_macos_home_path(tmp_path: Path) -> None:
+    # macOS/Linux 家目录绝对路径须被 Unix 家目录模式拦截（与 Windows 驱动器路径同级）
+    (tmp_path / "app.py").write_text("data_dir = '/Users/zhang/dev/data'\n", encoding="utf-8")  # leak-ignore
+    assert doctor.check_leaks(tmp_path) == 1
+
+
+def test_check_leaks_detects_linux_home_path(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("data_dir = '/home/zhang/dev/data'\n", encoding="utf-8")  # leak-ignore
+    assert doctor.check_leaks(tmp_path) == 1
+
+
+def test_uv_command_returns_absolute_when_found(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: "/Users/name/.local/bin/uv")  # leak-ignore
+    assert doctor._uv_command() == "/Users/name/.local/bin/uv"  # leak-ignore
+
+
+def test_uv_command_falls_back_to_bare_uv(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: None)
+    assert doctor._uv_command() == "uv"
+
+
+def test_check_hooks_executable_posix_all_ok(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(doctor.os, "name", "posix")
+    hooks_dir = tmp_path / ".git" / "hooks"
+    hooks_dir.mkdir(parents=True)
+    for n in doctor.HOOK_NAMES:
+        (hooks_dir / n).write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
+    monkeypatch.setattr(doctor.os, "access", lambda p, m: True)
+    ok, msg = doctor._check_hooks_executable()
+    assert ok
+    assert "可执行权限正常" in msg
+
+
+def test_check_hooks_executable_posix_missing_exec(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(doctor.os, "name", "posix")
+    hooks_dir = tmp_path / ".git" / "hooks"
+    hooks_dir.mkdir(parents=True)
+    (hooks_dir / "post-commit").write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
+    monkeypatch.setattr(doctor.os, "access", lambda p, m: "post-commit" not in str(p))
+    ok, msg = doctor._check_hooks_executable()
+    assert not ok
+    assert "post-commit" in msg
+
+
+def test_check_hooks_executable_windows_always_ok(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(doctor.os, "name", "nt")
+    monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
+    ok, msg = doctor._check_hooks_executable()
+    assert ok
+    assert "无需执行位" in msg
+
+
+def test_install_hooks_chmod_755_on_posix(tmp_path: Path, monkeypatch) -> None:
+    # POSIX（macOS/Linux）下 install_hooks 必须给三个钩子赋予 0o755
+    monkeypatch.setattr(doctor.os, "name", "posix")
+    proj = tmp_path / "proj"
+    (proj / ".git" / "hooks").mkdir(parents=True)
+    calls: list[tuple[str, int]] = []
+    monkeypatch.setattr(Path, "chmod", lambda self, mode: calls.append((self.name, mode)))
+    doctor.install_hooks(proj)
+    assert {name for name, _ in calls} == set(doctor.HOOK_NAMES)
+    assert all(mode == 0o755 for _, mode in calls)
+
+
+def test_install_hooks_no_chmod_on_windows(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(doctor.os, "name", "nt")
+    proj = tmp_path / "proj"
+    (proj / ".git" / "hooks").mkdir(parents=True)
+    calls: list[int] = []
+    monkeypatch.setattr(Path, "chmod", lambda self, mode: calls.append(mode))
+    doctor.install_hooks(proj)
+    assert calls == []  # Windows 无执行位，不 chmod
+
+
+def test_check_env_darwin_prints_hooks(capsys, monkeypatch) -> None:
+    monkeypatch.setattr(doctor.os, "name", "posix")
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: "/usr/bin/tool")
+    monkeypatch.setattr(doctor, "_check_gitattributes_lf", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_hooks_executable", lambda: (True, "钩子可执行权限正常（3 个）"))
+    monkeypatch.setattr(doctor, "_check_local_env", lambda: (True, "ok"))
+    rc = doctor.check_env()
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "钩子权限" in out
+
+
+def test_check_env_windows_no_hooks_line(capsys, monkeypatch) -> None:
+    monkeypatch.setattr(doctor.os, "name", "nt")
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: "/usr/bin/tool")
+    monkeypatch.setattr(doctor, "_check_gitattributes_lf", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_hooks_executable", lambda: (True, "钩子可执行权限正常"))
+    monkeypatch.setattr(doctor, "_check_local_env", lambda: (True, "ok"))
+    rc = doctor.check_env()
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "钩子权限" not in out

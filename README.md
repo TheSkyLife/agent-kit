@@ -27,6 +27,8 @@ uv run python scripts/doctor.py --init
 
 初始化会：生成 local/.env、安装三个 git 钩子（pre-commit / post-commit / post-merge）、输出本机 MCP 挂载片段并自检环境。
 
+> **macOS 提示**：macOS 桌面/GUI 应用不继承 shell PATH，`--init` 会检测 `uv` 并优先输出其绝对路径（回退 `"uv"`）；钩子自动 `chmod 755` 可执行，并在开头补齐 Homebrew 与用户本地产物 PATH。
+
 ## 产物路径
 
 - 根级 `AGENTS.md`：通用开放标准常驻入口（≤150 行，原生支持 Codex / Antigravity / Workbuddy / Pi / Grok CLI / Hermes / MiniMax Code / Kimi Code）

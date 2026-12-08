@@ -2,6 +2,9 @@
 # agent-kit pre-commit：①防泄漏扫描（当前提交仓库）；②在 agent-kit 仓库内提交时刷新 INDEX.md 并纳入本次提交。
 # 由 doctor.py --install-hooks 安装，__AGENT_KIT__ 会被替换为实际路径。
 
+# macOS 桌面应用 / GUI Git 客户端 / IDE 提交时不继承 shell PATH，补齐 Homebrew 与用户本地产物路径避免找不到 uv
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+
 AGENT_KIT="__AGENT_KIT__"
 
 if [ ! -f "$AGENT_KIT/scripts/doctor.py" ]; then

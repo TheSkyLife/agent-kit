@@ -1,4 +1,4 @@
-"""跨平台路径桥接：Windows/Linux 路径互转与安全校验。"""
+"""跨平台路径桥接：Windows / macOS / Linux 路径互转与安全校验。"""
 from __future__ import annotations
 
 import os
@@ -6,8 +6,8 @@ from pathlib import Path
 
 
 def to_posix(path: str | os.PathLike) -> str:
-    """Windows 路径转 POSIX（盘符冒号 + 反斜杠 → 正斜杠）。"""
-    return str(path).replace("\\", "/")
+    """转 POSIX 正斜杠路径（展开 ~；兼容 Windows 盘符、macOS/Linux 家目录、带空格路径）。"""
+    return Path(path).expanduser().as_posix().replace("\\", "/")
 
 
 def to_windows(path: str | os.PathLike) -> str:
@@ -20,12 +20,12 @@ def to_windows(path: str | os.PathLike) -> str:
 
 
 def resolve(path: str | os.PathLike) -> str:
-    """展开 ~ 并规范化路径。"""
+    """展开 ~ 并解析为绝对路径（含符号链接解析，兼容带空格路径）。"""
     return str(Path(path).expanduser().resolve())
 
 
 def is_safe_subpath(base: str | os.PathLike, target: str | os.PathLike) -> bool:
-    """target 是否位于 base 之内（防路径穿越）。"""
-    base = Path(base).resolve()
-    target = Path(target).resolve()
-    return base == target or base in target.parents
+    """target 是否位于 base 之内（防路径穿越；先 resolve 以解析符号链接）。"""
+    base_path = Path(base).resolve()
+    target_path = Path(target).resolve()
+    return base_path == target_path or base_path in target_path.parents

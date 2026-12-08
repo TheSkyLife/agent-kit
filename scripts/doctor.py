@@ -90,6 +90,25 @@ def _check_local_env() -> tuple[bool, str]:
     return (False, "local/.env 未配置（运行 --init 引导生成）")
 
 
+def _check_hooks_executable() -> tuple[bool, str]:
+    """POSIX（macOS/Linux）下校验已安装钩子具备可执行权限；Windows 无执行位，恒通过。"""
+    if os.name == "nt":
+        return (True, "Windows 无需执行位")
+    hooks_dir = AGENT_KIT / ".git" / "hooks"
+    installed = [n for n in HOOK_NAMES if (hooks_dir / n).exists()]
+    if not installed:
+        return (True, "钩子尚未安装（运行 --init 引导）")
+    missing = [n for n in installed if not os.access(hooks_dir / n, os.X_OK)]
+    if missing:
+        return (False, f"钩子缺可执行权限：{', '.join(missing)}（运行 --install-hooks 修复）")
+    return (True, f"钩子可执行权限正常（{len(installed)} 个）")
+
+
+def _uv_command() -> str:
+    """优先返回 uv 绝对路径（macOS GUI 客户端不继承 shell PATH，裸 'uv' 会 ENOENT），回退 'uv'。"""
+    return shutil.which("uv") or "uv"
+
+
 def check_env() -> int:
     print("== agent-kit 环境自检 ==")
     hard = [
@@ -109,6 +128,9 @@ def check_env() -> int:
     if os.name == "nt":
         wsl = shutil.which("wsl")
         print(f"[{'OK' if wsl else '未检测到'}] wsl: {wsl or '-'}")
+    if os.name != "nt":  # POSIX（macOS/Linux）需校验钩子可执行权限
+        hook_ok, hook_msg = _check_hooks_executable()
+        print(f"[{'OK' if hook_ok else '警告'}] 钩子权限: {hook_msg}")
     env_ok, env_msg = _check_local_env()
     print(f"[{'OK' if env_ok else '未配置'}] local/.env: {env_msg}")
     print("环境检查" + ("通过" if hard_ok else "存在缺失项（git/python/uv 为必需）"))
@@ -128,7 +150,7 @@ def init_bootstrap(project: Path) -> int:
     print(json.dumps({
         "mcpServers": {
             "agent-kit": {
-                "command": "uv",
+                "command": _uv_command(),
                 "args": ["--directory", project.as_posix(), "run", "mcp_server/server.py"],
             }
         }
