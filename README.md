@@ -4,7 +4,7 @@
 
 ## 一句话
 
-规则集中托管，跨工具（DeepSeek Harness / Codex / Antigravity / Workbuddy）静默同步；开发上下文靠 `.agent-state/` 隐式交接，不靠记忆。
+规则集中托管，跨工具（Claude Code / Codex / Antigravity / DeepSeek Harness / Workbuddy / Pi / Grok CLI / Hermes / MiniMax Code 等）静默同步；开发上下文靠 `.agent-state/` 隐式交接，不靠记忆。
 
 ## 组成
 
@@ -29,7 +29,8 @@ uv run python scripts/doctor.py --init
 
 ## 产物路径
 
-- 根级 `AGENTS.md`：Codex / Antigravity / Workbuddy 共用常驻入口（≤150 行）
+- 根级 `AGENTS.md`：通用开放标准常驻入口（≤150 行，原生支持 Codex / Antigravity / Workbuddy / Pi / Grok CLI / Hermes / MiniMax Code / Kimi Code）
+- 根级 `CLAUDE.md` + `.claude/rules/`：Claude Code 入口与规则目录（同时兼容 Grok CLI / Pi 等，随项目入库共享）
 - `.agents/rules/`：Antigravity 规则目录（随项目入库共享）
 - `.codebuddy/rules/`：Workbuddy 规则目录（随项目入库共享）
 - DeepSeek harness：走 MCP 网关（get_rules / get_handoff），不生成项目级文件

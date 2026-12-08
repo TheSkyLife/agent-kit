@@ -1,23 +1,27 @@
-# 四端工具分工（routing）
+# 多端工具分工（routing）
 
 ## 作用
 
-说明 Codex / Antigravity / DeepSeek harness / Workbuddy 四款工具的长板与推荐分工，
-让多 Agent 接力开发时“对号入座”，减少工具间重复与冲突。
+说明常用 coding agent 的长板与推荐分工，让多 Agent 接力开发时“对号入座”，减少工具间重复与冲突。
 
 ## 工具分工
 
 | 工具 | 长板 | 推荐场景 |
 |------|------|----------|
 | DeepSeek harness | 规划、需求拆解、方案设计 | 需求澄清、架构设计、验收标准制定 |
-| Codex | 编码、单测、命令执行 | 写代码、跑测试、修 Bug |
-| Antigravity | 前端 / 界面联调 | 前端开发、视觉联调、浏览器交互 |
+| Claude Code | 长上下文重构、复杂架构与全栈实现 | 跨模块改造、复杂疑难排查、端到端交付 |
+| Codex | 精准编码、单测、命令行验证 | 写代码、跑测试、修 Bug |
+| Antigravity | 前端 / 界面联调、多工具编排 | 前端开发、视觉联调、浏览器交互 |
 | Workbuddy | 项目级规则协作、代码审查 | 按团队规则自检、Code Review |
+| Pi | 轻量极速终端编码、高度可扩展 | 快速脚本、轻量化日常修改 |
+| Grok CLI | 快速检索问答、轻量终端任务 | 方案调研、快速一次性编码任务 |
+| Hermes | 持久记忆与自动化任务编排 | 周期性巡检、跨会话持续跟踪 |
+| MiniMax Code | 长程多文件编码、高性价比实现 | 批量模块实现、常规功能开发 |
 
 ## 使用原则
 
-1. 需求先行：先让 DeepSeek harness 规划并 `save_handoff`，再切 Codex 编码。
-2. 规则共享：四端统一通过 agent-kit（AGENTS.md / rules 目录 / MCP）共享同一套规则。
+1. 需求先行：先规划并 `save_handoff`，再切编码工具实现。
+2. 规则共享：各端通过 `AGENTS.md` / `CLAUDE.md` / 规则目录 / MCP 共享同一套规则。
 3. 上下文接力：切换工具前 `save_handoff`，切换后 `get_handoff`，不提文件名。
 
 ## 规则按需加载

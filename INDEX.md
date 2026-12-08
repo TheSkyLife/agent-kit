@@ -8,7 +8,7 @@
 |--------|------|------|
 | 整洁 / clean / 代码风格 / 规范 / 命名 / 函数 / 注释 / 错误处理 | core/clean-code.md | 整洁代码规范（clean-code） |
 | 交接 / handoff / 上下文 / 状态 / 冷启动 / 收尾 | core/implicit-protocol.md | 隐式交接协议（implicit protocol） |
-| 路由 / routing / 分派 / 意图 / 工具分工 / 选型 | core/routing.md | 四端工具分工（routing） |
+| 路由 / routing / 分派 / 意图 / 工具分工 / 选型 | core/routing.md | 多端工具分工（routing） |
 | 工作流 / 流程 / workflow / 规划 / 提交 / commit | core/workflow.md | 标准工作流（workflow） |
 
 ## packs（技术栈规则包）

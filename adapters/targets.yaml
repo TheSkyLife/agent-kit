@@ -1,6 +1,8 @@
-# agent-kit 四端适配配置。sync.py 依据本文件生成各端产物。
-# 真实产物路径：
-#   - 根级 AGENTS.md：Codex / Antigravity / Workbuddy 共用常驻入口（≤150 行）。
+# agent-kit 多端适配配置。sync.py 依据本文件生成各端产物。
+# 真实产物路径（最小无冗余集合，覆盖主流 coding agent）：
+#   - 根级 AGENTS.md：开放标准常驻入口（≤150 行），原生支持 Codex / Antigravity / Workbuddy / Pi / Grok CLI / Hermes / MiniMax Code / Kimi Code。
+#   - 根级 CLAUDE.md：Claude Code 常驻入口（≤150 行），同时兼容 Pi / Grok CLI / Hermes / MiniMax Code。
+#   - .claude/rules/：Claude Code 规则目录（同时被 Grok CLI / Pi 等兼容识别，随项目入库共享）。
 #   - .agents/rules/：Antigravity 规则目录（随项目入库共享）。
 #   - .codebuddy/rules/：Workbuddy 规则目录（随项目入库共享）。
 #   - DeepSeek harness：走 MCP 网关（get_rules / get_handoff），不生成项目级文件。
@@ -36,9 +38,17 @@ pack_map:
 
 adapters:
   common:
-    label: Codex / Antigravity / Workbuddy 共用入口
+    label: 通用开放标准入口（Codex / Antigravity / Workbuddy / Pi / Grok / Hermes / MiniMax Code / Kimi）
     mode: concat
     output: AGENTS.md
+  claude-code-entry:
+    label: Claude Code 常驻入口
+    mode: concat
+    output: CLAUDE.md
+  claude-code-rules:
+    label: Claude Code 规则目录（兼 Grok / Pi）
+    mode: sync_dir
+    output: .claude/rules
   antigravity:
     label: Antigravity 规则目录
     mode: sync_dir
