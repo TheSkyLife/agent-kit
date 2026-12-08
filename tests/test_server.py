@@ -62,3 +62,21 @@ def test_get_rules_short_topic_no_reverse_match() -> None:
 def test_get_rules_pack_includes_golden() -> None:
     r = server.get_rules("fastapi")
     assert "golden" in r  # 命中 pack 附带黄金样本路径
+
+
+def test_state_dir_external_no_colon_roundtrip(tmp_path: Path, monkeypatch) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    ext = tmp_path / "ext"
+    cfg = server.sync_mod.load_config()
+    cfg["state_sync"] = "external"
+    cfg["external_state_dir"] = str(ext)
+    monkeypatch.setattr(server.sync_mod, "load_config", lambda: cfg)
+    # 无 remote 项目 → project_id 为 local_xxx（无冒号），external 建目录不应 OSError [WinError 123]
+    out = server.save_handoff(str(proj), handoff="跨机交接", spec="跨机规格")
+    assert "HANDOFF.md" in out
+    got = server.get_handoff(str(proj))
+    assert "跨机交接" in got
+    assert "跨机规格" in got
+    assert not (proj / ".agent-state").exists()  # external 不落项目内
+    assert len(list(ext.glob("local_*/.agent-state"))) == 1

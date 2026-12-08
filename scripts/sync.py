@@ -233,7 +233,8 @@ def sync_project(project: Path, config: dict) -> dict:
     state_dir = project / config["state_dir"]
     manifest_file = work_dir / "manifest.json"
     work_dir.mkdir(parents=True, exist_ok=True)
-    state_dir.mkdir(parents=True, exist_ok=True)
+    if config.get("state_sync", "local") != "external":
+        state_dir.mkdir(parents=True, exist_ok=True)
 
     manifest = _load_manifest(manifest_file)
 
@@ -279,7 +280,7 @@ def _project_id(project: Path) -> str:
         n = re.sub(r"^https?://", "", url).rstrip("/")
         n = re.sub(r"^git@", "", n).replace(":", "/")
         return n[:-4] if n.endswith(".git") else n
-    return "local:" + hashlib.sha256(str(project.resolve()).encode("utf-8")).hexdigest()[:12]
+    return "local_" + hashlib.sha256(str(project.resolve()).encode("utf-8")).hexdigest()[:12]
 
 
 def register_project(project: Path) -> None:

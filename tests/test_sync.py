@@ -136,3 +136,19 @@ def test_register_project_migrates_old_format(tmp_path: Path, monkeypatch) -> No
     data = json.loads(reg.read_text(encoding="utf-8"))
     assert all(isinstance(p, dict) and "id" in p and "path" in p for p in data["projects"])
     assert any(p["path"] == str(old_proj) for p in data["projects"])  # 旧路径保留并升级
+
+
+def test_project_id_local_has_no_colon(tmp_path: Path) -> None:
+    # Windows NTFS 不允许冒号，external 模式按 project_id 建目录不能含 ':'
+    pid = sync._project_id(tmp_path)
+    assert ":" not in pid
+    assert pid.startswith("local_")
+
+
+def test_sync_project_external_skips_state_dir(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    config = sync.load_config()
+    config["state_sync"] = "external"
+    config["external_state_dir"] = str(tmp_path / "ext")
+    sync.sync_project(tmp_path, config)
+    assert not (tmp_path / ".agent-state").exists()  # external 模式不建项目内空状态目录
