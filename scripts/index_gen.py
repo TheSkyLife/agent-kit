@@ -55,6 +55,7 @@ def refresh() -> str:
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
     INDEX.write_text(refresh(), encoding="utf-8", newline="\n")
     print(f"INDEX.md 已刷新（{INDEX}）")
 

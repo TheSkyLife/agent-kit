@@ -236,6 +236,7 @@ def _print_summary(project: Path, result: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="agent-kit 同步器")
     parser.add_argument("--project", type=str, help="业务项目根路径")
     parser.add_argument("--all", action="store_true", help="同步 local/registry.json 中登记的所有项目")
