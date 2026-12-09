@@ -171,6 +171,8 @@ def test_check_sync_conflicts_detects(tmp_path: Path, monkeypatch) -> None:
     proj = tmp_path / "proj"
     (proj / ".agents" / "rules").mkdir(parents=True)
     (proj / ".agents" / "rules" / "workflow.md.conflict").write_text("x", encoding="utf-8")
+    (proj / ".claude" / "rules").mkdir(parents=True)
+    (proj / ".claude" / "rules" / "rules.md.conflict").write_text("x", encoding="utf-8")
     (tmp_path / "local").mkdir()
     (tmp_path / "local" / "registry.json").write_text(
         json.dumps({"projects": [{"id": "local_x", "path": str(proj)}]}), encoding="utf-8"
@@ -179,6 +181,8 @@ def test_check_sync_conflicts_detects(tmp_path: Path, monkeypatch) -> None:
     ok, msg = doctor._check_sync_conflicts()
     assert not ok
     assert "冲突" in msg
+    assert ".agents" in msg
+    assert ".claude" in msg
 
 
 def test_check_sync_conflicts_clean(tmp_path: Path, monkeypatch) -> None:

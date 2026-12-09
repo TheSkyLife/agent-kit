@@ -129,7 +129,12 @@ def _check_sync_conflicts() -> tuple[bool, str]:
     except (OSError, json.JSONDecodeError):
         return (True, "未登记项目（registry 缺失）")
     projects = [p.get("path", "") if isinstance(p, dict) else p for p in data.get("projects", [])]
-    scan_dirs = [Path("."), Path(".agents") / "rules", Path(".codebuddy") / "rules"]
+    scan_dirs = [
+        Path("."),
+        Path(".agents") / "rules",
+        Path(".codebuddy") / "rules",
+        Path(".claude") / "rules",
+    ]
     found: list[str] = []
     for path in projects:
         if not path:
