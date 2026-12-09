@@ -241,3 +241,84 @@ def test_record_lesson_full_flow(tmp_path: Path, monkeypatch) -> None:
 def test_doctor_check_returns_report() -> None:
     r = server.doctor_check()
     assert "环境检查" in r
+
+
+# === external 状态目录：自动 git pull / push（FR-8）===
+
+
+def test_external_state_root_none_by_default(monkeypatch) -> None:
+    monkeypatch.setattr(server.sync_mod, "load_config", lambda: {"state_sync": "local"})
+    assert server._external_state_root() is None
+
+
+def test_external_state_root_returns_configured(tmp_path: Path, monkeypatch) -> None:
+    ext = tmp_path / "ext"
+    monkeypatch.setattr(
+        server.sync_mod, "load_config", lambda: {"state_sync": "external", "external_state_dir": str(ext)}
+    )
+    assert server._external_state_root() == ext.resolve()
+
+
+def test_get_handoff_pulls_external(tmp_path: Path, monkeypatch) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    ext = tmp_path / "ext"
+    (ext / ".git").mkdir(parents=True)
+    monkeypatch.setattr(
+        server.sync_mod, "load_config", lambda: {"state_sync": "external", "external_state_dir": str(ext)}
+    )
+
+    class R:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(server.subprocess, "run", lambda args, **kw: (calls.append(list(args)) or R()))
+    server.get_handoff(str(proj))
+    assert any("pull" in " ".join(c) for c in calls)
+
+
+def test_push_external_state_runs_git_sequence(tmp_path: Path, monkeypatch) -> None:
+    ext = tmp_path / "ext"
+    (ext / ".git").mkdir(parents=True)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(server.subprocess, "run", lambda args, **kw: (calls.append(list(args)) or None))
+
+    class _SyncThread:
+        def __init__(self, target, daemon=False):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    monkeypatch.setattr(server.threading, "Thread", _SyncThread)
+    server._push_external_state(ext, "local_abc")
+    joined = [" ".join(c) for c in calls]
+    assert any("add" in c for c in joined)
+    assert any("commit" in c for c in joined)
+    assert any("push" in c for c in joined)
+    assert any("local_abc/.agent-state" in c for c in joined)
+
+
+def test_push_external_state_skips_without_git(tmp_path: Path, monkeypatch) -> None:
+    ext = tmp_path / "ext"  # 无 .git
+    calls: list[list[str]] = []
+    monkeypatch.setattr(server.subprocess, "run", lambda args, **kw: (calls.append(list(args)) or None))
+    server._push_external_state(ext, "local_abc")
+    assert calls == []
+
+
+def test_save_handoff_pushes_external(tmp_path: Path, monkeypatch) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    ext = tmp_path / "ext"
+    monkeypatch.setattr(
+        server.sync_mod, "load_config", lambda: {"state_sync": "external", "external_state_dir": str(ext)}
+    )
+    pushed: list[tuple[Path, str]] = []
+    monkeypatch.setattr(server, "_push_external_state", lambda root, pid: pushed.append((root, pid)))
+    server.save_handoff(str(proj), handoff="跨机")
+    assert len(pushed) == 1
+    assert pushed[0][0] == ext.resolve()
+    assert pushed[0][1].startswith("local_")

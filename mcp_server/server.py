@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -25,13 +26,59 @@ import path_bridge  # noqa: E402
 mcp = MCPServer("agent-kit")
 
 
-def _state_dir(project: Path) -> Path:
-    """交接状态目录：local/tracked 存项目内 .agent-state/；external 存配置的外部目录（按 project_id 分桶）。"""
+def _external_state_root() -> Path | None:
+    """external 模式下外部状态 Git 仓库根目录；非 external 或未配置 external_state_dir 返回 None。"""
     config = sync_mod.load_config()
     if config.get("state_sync") == "external" and config.get("external_state_dir"):
-        root = Path(config["external_state_dir"]).expanduser().resolve()
+        return Path(config["external_state_dir"]).expanduser().resolve()
+    return None
+
+
+def _state_dir(project: Path) -> Path:
+    """交接状态目录：local/tracked 存项目内 .agent-state/；external 存配置的外部目录（按 project_id 分桶）。"""
+    root = _external_state_root()
+    if root is not None:
         return root / sync_mod._project_id(project) / ".agent-state"
     return project / ".agent-state"
+
+
+def _pull_external_state(root: Path) -> None:
+    """external 状态仓库 git pull --ff-only（短超时，失败静默；无 .git 则跳过）。"""
+    if not (root / ".git").exists():
+        return
+    try:
+        subprocess.run(
+            ["git", "-C", str(root), "pull", "--ff-only"],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=15, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _push_external_state(root: Path, project_id: str) -> None:
+    """external 状态仓库后台 git add + commit + push（后台线程执行，不阻塞 MCP 响应）。"""
+    if not (root / ".git").exists():
+        return
+    rel = f"{project_id}/.agent-state"
+
+    def _run() -> None:
+        try:
+            subprocess.run(
+                ["git", "-C", str(root), "add", rel],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+            )
+            subprocess.run(
+                ["git", "-C", str(root), "commit", "-m", "chore(state): 更新隐式交接", "--", rel],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+            )
+            subprocess.run(
+                ["git", "-C", str(root), "push"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 @mcp.tool()
@@ -57,6 +104,9 @@ def init_project(project_path: str, create_if_missing: bool = False) -> str:
 def get_handoff(project_path: str) -> str:
     """读取项目的隐式交接（.agent-state/ 下的 HANDOFF/DECISIONS/SPEC）与个人偏好。"""
     project = Path(project_path).expanduser().resolve()
+    root = _external_state_root()
+    if root is not None:
+        _pull_external_state(root)  # external 模式：读取前先拉取远端最新状态
     state = _state_dir(project)
     parts = []
     prefs = sync_mod.load_preferences()
@@ -92,6 +142,10 @@ def save_handoff(project_path: str, handoff: str = "", decisions: str = "", spec
         else:
             dfile.write_text(decisions, encoding="utf-8", newline="\n")
         written.append("DECISIONS.md（追加）")
+    if written:
+        root = _external_state_root()
+        if root is not None:
+            _push_external_state(root, sync_mod._project_id(project))  # external 模式：后台提交并推送
     return "已写入 " + (", ".join(written) if written else "（未提供内容，无写入）")
 
 

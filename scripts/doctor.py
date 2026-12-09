@@ -154,6 +154,37 @@ def _check_sync_conflicts() -> tuple[bool, str]:
     return (True, "无未处理同步冲突")
 
 
+def _load_env_vars() -> dict[str, str]:
+    """解析 local/.env（KEY=VALUE，跳过注释/空行）；缺失或解析失败返回空 dict。"""
+    env_file = AGENT_KIT / "local" / ".env"
+    if not env_file.exists():
+        return {}
+    result: dict[str, str] = {}
+    try:
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            result[key.strip()] = value.strip()
+    except OSError:
+        pass
+    return result
+
+
+def _probe_connectivity(cmd: list[str], timeout: int = 5, label: str = "") -> tuple[bool, str]:
+    """轻量连通性探测（短超时、静默失败），返回 (是否连通, 说明)。"""
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        if out.returncode == 0:
+            return (True, f"{label} 连通正常")
+        return (False, f"{label} 连通失败（退出码 {out.returncode}）")
+    except subprocess.TimeoutExpired:
+        return (False, f"{label} 连通超时（>{timeout}s）")
+    except OSError as exc:
+        return (False, f"{label} 无法探测（{exc}）")
+
+
 def check_env() -> int:
     print("== agent-kit 环境自检 ==")
     hard = [
@@ -170,12 +201,24 @@ def check_env() -> int:
     print(f"[{'OK' if lf_ok else '警告'}] 换行符: {lf_msg}")
     gi_ok, gi_msg = _check_local_gitignored()
     print(f"[{'OK' if gi_ok else '警告'}] 隐私隔离: {gi_msg}")
+    env_vars = _load_env_vars()
     if os.name == "nt":
         wsl = shutil.which("wsl")
         print(f"[{'OK' if wsl else '未检测到'}] wsl: {wsl or '-'}")
+        distro = env_vars.get("WSL_DISTRO")
+        if wsl and distro:
+            ok, msg = _probe_connectivity(["wsl", "-d", distro, "-e", "true"], label=f"wsl:{distro}")
+            print(f"[{'OK' if ok else '警告'}] WSL 连通性: {msg}")
     if os.name != "nt":  # POSIX（macOS/Linux）需校验钩子可执行权限
         hook_ok, hook_msg = _check_hooks_executable()
         print(f"[{'OK' if hook_ok else '警告'}] 钩子权限: {hook_msg}")
+    ssh_alias = env_vars.get("SSH_ALIAS")
+    if ssh_alias:
+        ok, msg = _probe_connectivity(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ssh_alias, "true"],
+            label=f"ssh:{ssh_alias}",
+        )
+        print(f"[{'OK' if ok else '警告'}] SSH 连通性: {msg}")
     env_ok, env_msg = _check_local_env()
     print(f"[{'OK' if env_ok else '未配置'}] local/.env: {env_msg}")
     conf_ok, conf_msg = _check_sync_conflicts()

@@ -124,6 +124,7 @@ def test_install_hooks_no_chmod_on_windows(tmp_path: Path, monkeypatch) -> None:
 def test_check_env_darwin_prints_hooks(capsys, monkeypatch) -> None:
     monkeypatch.setattr(doctor.os, "name", "posix")
     monkeypatch.setattr(doctor.shutil, "which", lambda _: "/usr/bin/tool")
+    monkeypatch.setattr(doctor, "_load_env_vars", lambda: {})
     monkeypatch.setattr(doctor, "_check_gitattributes_lf", lambda: (True, "ok"))
     monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
     monkeypatch.setattr(doctor, "_check_hooks_executable", lambda: (True, "钩子可执行权限正常（3 个）"))
@@ -138,6 +139,7 @@ def test_check_env_darwin_prints_hooks(capsys, monkeypatch) -> None:
 def test_check_env_windows_no_hooks_line(capsys, monkeypatch) -> None:
     monkeypatch.setattr(doctor.os, "name", "nt")
     monkeypatch.setattr(doctor.shutil, "which", lambda _: "/usr/bin/tool")
+    monkeypatch.setattr(doctor, "_load_env_vars", lambda: {})
     monkeypatch.setattr(doctor, "_check_gitattributes_lf", lambda: (True, "ok"))
     monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
     monkeypatch.setattr(doctor, "_check_hooks_executable", lambda: (True, "钩子可执行权限正常"))
@@ -192,3 +194,106 @@ def test_check_sync_conflicts_clean(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
     ok, msg = doctor._check_sync_conflicts()
     assert ok
+
+
+# === 连通性探测 + local/.env 解析 ===
+
+
+def test_load_env_vars_parses(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local" / ".env").write_text(
+        "# 注释\nWSL_DISTRO=Ubuntu-22.04\nSSH_ALIAS=prod\n\nEMPTY=\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
+    env = doctor._load_env_vars()
+    assert env["WSL_DISTRO"] == "Ubuntu-22.04"
+    assert env["SSH_ALIAS"] == "prod"
+    assert env["EMPTY"] == ""
+    assert "#" not in env  # 注释行被跳过
+
+
+def test_load_env_vars_missing_file(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
+    assert doctor._load_env_vars() == {}
+
+
+def test_probe_connectivity_success(monkeypatch) -> None:
+    class R:
+        returncode = 0
+    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: R())
+    ok, msg = doctor._probe_connectivity(["wsl", "-e", "true"], label="wsl:U")
+    assert ok
+    assert "连通正常" in msg
+
+
+def test_probe_connectivity_failure(monkeypatch) -> None:
+    class R:
+        returncode = 1
+    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: R())
+    ok, msg = doctor._probe_connectivity(["ssh", "x", "true"], label="ssh:x")
+    assert not ok
+    assert "退出码" in msg
+
+
+def test_probe_connectivity_timeout(monkeypatch) -> None:
+    def _boom(*a, **k):
+        raise doctor.subprocess.TimeoutExpired(cmd="x", timeout=5)
+    monkeypatch.setattr(doctor.subprocess, "run", _boom)
+    ok, msg = doctor._probe_connectivity(["ssh", "x", "true"], label="ssh:x")
+    assert not ok
+    assert "超时" in msg
+
+
+def test_probe_connectivity_oserror(monkeypatch) -> None:
+    def _boom(*a, **k):
+        raise OSError("command not found")
+    monkeypatch.setattr(doctor.subprocess, "run", _boom)
+    ok, msg = doctor._probe_connectivity(["ssh", "x", "true"], label="ssh:x")
+    assert not ok
+    assert "无法探测" in msg
+
+
+def test_check_env_windows_probes_wsl(capsys, monkeypatch) -> None:
+    monkeypatch.setattr(doctor.os, "name", "nt")
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: "/usr/bin/tool")
+    monkeypatch.setattr(doctor, "_load_env_vars", lambda: {"WSL_DISTRO": "Ubuntu-22.04"})
+    monkeypatch.setattr(doctor, "_probe_connectivity", lambda cmd, **k: (True, "wsl:Ubuntu-22.04 连通正常"))
+    monkeypatch.setattr(doctor, "_check_gitattributes_lf", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_local_env", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_sync_conflicts", lambda: (True, "无未处理同步冲突"))
+    doctor.check_env()
+    out = capsys.readouterr().out
+    assert "WSL 连通性" in out
+
+
+def test_check_env_probes_ssh(capsys, monkeypatch) -> None:
+    monkeypatch.setattr(doctor.os, "name", "posix")
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: "/usr/bin/tool")
+    monkeypatch.setattr(doctor, "_load_env_vars", lambda: {"SSH_ALIAS": "prod-server"})
+    monkeypatch.setattr(doctor, "_probe_connectivity", lambda cmd, **k: (True, "ssh:prod-server 连通正常"))
+    monkeypatch.setattr(doctor, "_check_gitattributes_lf", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_hooks_executable", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_local_env", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_sync_conflicts", lambda: (True, "无未处理同步冲突"))
+    doctor.check_env()
+    out = capsys.readouterr().out
+    assert "SSH 连通性" in out
+
+
+def test_check_env_no_probe_without_config(capsys, monkeypatch) -> None:
+    # 未配置 WSL_DISTRO / SSH_ALIAS 时不做任何连通性探测
+    monkeypatch.setattr(doctor.os, "name", "nt")
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: "/usr/bin/tool")
+    monkeypatch.setattr(doctor, "_load_env_vars", lambda: {})
+    calls: list[list[str]] = []
+    monkeypatch.setattr(doctor, "_probe_connectivity", lambda cmd, **k: (calls.append(list(cmd)) or (True, "ok")))
+    monkeypatch.setattr(doctor, "_check_gitattributes_lf", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_local_env", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_sync_conflicts", lambda: (True, "无未处理同步冲突"))
+    doctor.check_env()
+    out = capsys.readouterr().out
+    assert calls == []  # 无任何连通性探测
+    assert "连通性" not in out
