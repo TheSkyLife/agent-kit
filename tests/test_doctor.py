@@ -217,6 +217,17 @@ def test_load_env_vars_missing_file(tmp_path: Path, monkeypatch) -> None:
     assert doctor._load_env_vars() == {}
 
 
+def test_load_env_vars_strips_quotes(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local" / ".env").write_text(
+        'WSL_DISTRO="Ubuntu-22.04"\nSSH_ALIAS=\'prod-server\'\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
+    env = doctor._load_env_vars()
+    assert env["WSL_DISTRO"] == "Ubuntu-22.04"
+    assert env["SSH_ALIAS"] == "prod-server"
+
+
 def test_probe_connectivity_success(monkeypatch) -> None:
     class R:
         returncode = 0
@@ -271,7 +282,11 @@ def test_check_env_probes_ssh(capsys, monkeypatch) -> None:
     monkeypatch.setattr(doctor.os, "name", "posix")
     monkeypatch.setattr(doctor.shutil, "which", lambda _: "/usr/bin/tool")
     monkeypatch.setattr(doctor, "_load_env_vars", lambda: {"SSH_ALIAS": "prod-server"})
-    monkeypatch.setattr(doctor, "_probe_connectivity", lambda cmd, **k: (True, "ssh:prod-server 连通正常"))
+    captured: dict = {}
+    monkeypatch.setattr(
+        doctor, "_probe_connectivity",
+        lambda cmd, **k: (captured.update(cmd=cmd, **k) or (True, "ssh:prod-server 连通正常")),
+    )
     monkeypatch.setattr(doctor, "_check_gitattributes_lf", lambda: (True, "ok"))
     monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
     monkeypatch.setattr(doctor, "_check_hooks_executable", lambda: (True, "ok"))
@@ -280,6 +295,7 @@ def test_check_env_probes_ssh(capsys, monkeypatch) -> None:
     doctor.check_env()
     out = capsys.readouterr().out
     assert "SSH 连通性" in out
+    assert captured["timeout"] == 8  # SSH 外层超时比 ConnectTimeout=5 多留 3s 缓冲
 
 
 def test_check_env_no_probe_without_config(capsys, monkeypatch) -> None:

@@ -299,6 +299,7 @@ def test_push_external_state_runs_git_sequence(tmp_path: Path, monkeypatch) -> N
     assert any("commit" in c for c in joined)
     assert any("push" in c for c in joined)
     assert any("local_abc/.agent-state" in c for c in joined)
+    assert any("--only" in c for c in joined)  # commit --only：不连带用户暂存的其他改动
 
 
 def test_push_external_state_skips_without_git(tmp_path: Path, monkeypatch) -> None:
@@ -322,3 +323,34 @@ def test_save_handoff_pushes_external(tmp_path: Path, monkeypatch) -> None:
     assert len(pushed) == 1
     assert pushed[0][0] == ext.resolve()
     assert pushed[0][1].startswith("local_")
+
+
+def test_pull_external_state_catches_oserror(tmp_path: Path, monkeypatch) -> None:
+    ext = tmp_path / "ext"
+    (ext / ".git").mkdir(parents=True)
+
+    def _boom(*a, **k):
+        raise OSError("git not found")
+
+    monkeypatch.setattr(server.subprocess, "run", _boom)
+    server._pull_external_state(ext)  # 不应抛异常
+
+
+def test_push_external_state_catches_oserror(tmp_path: Path, monkeypatch) -> None:
+    ext = tmp_path / "ext"
+    (ext / ".git").mkdir(parents=True)
+
+    def _boom(*a, **k):
+        raise OSError("git not found")
+
+    monkeypatch.setattr(server.subprocess, "run", _boom)
+
+    class _SyncThread:
+        def __init__(self, target, daemon=False):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    monkeypatch.setattr(server.threading, "Thread", _SyncThread)
+    server._push_external_state(ext, "local_abc")  # 不应抛异常

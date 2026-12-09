@@ -155,7 +155,7 @@ def _check_sync_conflicts() -> tuple[bool, str]:
 
 
 def _load_env_vars() -> dict[str, str]:
-    """解析 local/.env（KEY=VALUE，跳过注释/空行）；缺失或解析失败返回空 dict。"""
+    """解析 local/.env（KEY=VALUE，跳过注释/空行，剥离值两端的成对引号）；缺失或解析失败返回空 dict。"""
     env_file = AGENT_KIT / "local" / ".env"
     if not env_file.exists():
         return {}
@@ -166,7 +166,10 @@ def _load_env_vars() -> dict[str, str]:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, _, value = line.partition("=")
-            result[key.strip()] = value.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("\"", "'"):
+                value = value[1:-1]
+            result[key.strip()] = value
     except OSError:
         pass
     return result
@@ -216,6 +219,7 @@ def check_env() -> int:
     if ssh_alias:
         ok, msg = _probe_connectivity(
             ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ssh_alias, "true"],
+            timeout=8,  # 外层比 ConnectTimeout=5 多留 3s，避免 Python 强杀抢跑
             label=f"ssh:{ssh_alias}",
         )
         print(f"[{'OK' if ok else '警告'}] SSH 连通性: {msg}")

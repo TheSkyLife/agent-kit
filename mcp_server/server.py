@@ -25,6 +25,8 @@ import path_bridge  # noqa: E402
 
 mcp = MCPServer("agent-kit")
 
+_EXTERNAL_GIT_LOCK = threading.Lock()
+
 
 def _external_state_root() -> Path | None:
     """external 模式下外部状态 Git 仓库根目录；非 external 或未配置 external_state_dir 返回 None。"""
@@ -46,13 +48,14 @@ def _pull_external_state(root: Path) -> None:
     """external 状态仓库 git pull --ff-only（短超时，失败静默；无 .git 则跳过）。"""
     if not (root / ".git").exists():
         return
-    try:
-        subprocess.run(
-            ["git", "-C", str(root), "pull", "--ff-only"],
-            capture_output=True, encoding="utf-8", errors="replace", timeout=15, check=False,
-        )
-    except subprocess.TimeoutExpired:
-        pass
+    with _EXTERNAL_GIT_LOCK:
+        try:
+            subprocess.run(
+                ["git", "-C", str(root), "pull", "--ff-only"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=15, check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            pass
 
 
 def _push_external_state(root: Path, project_id: str) -> None:
@@ -62,21 +65,22 @@ def _push_external_state(root: Path, project_id: str) -> None:
     rel = f"{project_id}/.agent-state"
 
     def _run() -> None:
-        try:
-            subprocess.run(
-                ["git", "-C", str(root), "add", rel],
-                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
-            )
-            subprocess.run(
-                ["git", "-C", str(root), "commit", "-m", "chore(state): 更新隐式交接", "--", rel],
-                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
-            )
-            subprocess.run(
-                ["git", "-C", str(root), "push"],
-                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
-            )
-        except subprocess.TimeoutExpired:
-            pass
+        with _EXTERNAL_GIT_LOCK:
+            try:
+                subprocess.run(
+                    ["git", "-C", str(root), "add", rel],
+                    capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+                )
+                subprocess.run(
+                    ["git", "-C", str(root), "commit", "--only", "-m", "chore(state): 更新隐式交接", "--", rel],
+                    capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+                )
+                subprocess.run(
+                    ["git", "-C", str(root), "push"],
+                    capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+                )
+            except (subprocess.TimeoutExpired, OSError):
+                pass
 
     threading.Thread(target=_run, daemon=True).start()
 
@@ -206,20 +210,6 @@ DANGEROUS_PATTERNS = [
 ERROR_HINTS = ("error", "failed", "traceback", "exception", "assert", "fatal", "not found", "cannot")
 
 
-def _load_env() -> dict[str, str]:
-    """解析 local/.env（key=value，忽略注释/空行）。"""
-    env: dict[str, str] = {}
-    f = AGENT_KIT / "local" / ".env"
-    if f.exists():
-        for line in f.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            env[k.strip()] = v.strip()
-    return env
-
-
 def _is_dangerous(command: str) -> str | None:
     for pat, label in DANGEROUS_PATTERNS:
         if pat.search(command):
@@ -263,7 +253,7 @@ def run_on_linux(command: str, target: str = "wsl") -> str:
         return f"错误：命令疑似高危操作（{danger}），已拒绝执行。"
     target_raw = (target or "wsl").strip()
     tgt = target_raw.lower()
-    env = _load_env()
+    env = doctor_mod._load_env_vars()
     if tgt == "wsl":
         if shutil.which("wsl") is None:
             return "错误：未检测到 wsl（Windows 需启用 WSL2；macOS/Linux 请用 target='local' 或 'ssh:<别名>'）"
