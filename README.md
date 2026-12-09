@@ -1,55 +1,135 @@
 # agent-kit
 
-个人团队跨平台 Agent 开发框架。核心思路：**不教 Agent 记文件名，只教它记交接与规则**。
+[![CI](https://github.com/TheSkyLife/agent-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/TheSkyLife/agent-kit/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
-## 一句话
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-规则集中托管，跨工具（Claude Code / Codex / Antigravity / DeepSeek Harness / Workbuddy / Pi / Grok CLI / Hermes / MiniMax Code / Kimi Code 等）静默同步；开发上下文靠 `.agent-state/` 隐式交接，不靠记忆。
+**A lightweight, cross-platform, cross-agent meta-repository for AI coding assistants.**
+One source of truth for rules, skills, and seamless multi-agent handoff — **zero vector DB, only 2 runtime dependencies (`mcp`, `pyyaml`), zero CLI memorization**.
 
-## 组成
+---
 
-- `mcp_server/`：MCP 工具（init_project / get_handoff / save_handoff / get_rules / run_on_linux / record_lesson / doctor_check）
-- `core/`：通用规则（隐式协议 / 工作流 / 整洁代码 / 路由）
-- `packs/`：技术栈规则包（python-backend / data-analysis / web-frontend，含 golden/ 黄金样本）
-- `adapters/`：多端适配配置（targets.yaml）
-- `hooks/`：git post-commit / post-merge 静默同步 + pre-commit 防泄漏与索引刷新
-- `scripts/`：sync.py / doctor.py / index_gen.py
-- `local/`：本地与机密（物理隔离，不入库）
+## Why agent-kit?
 
-## 前置条件（只需一次）
+When working across multiple AI coding tools (Claude Code, Codex, Antigravity, DeepSeek harness, Workbuddy, Pi, Grok CLI, Hermes, MiniMax Code, Kimi Code), two problems quickly ruin productivity:
+1. **Fragmented rules**: Updating a coding rule means copying files across tools and projects by hand.
+2. **Context loss across tools & machines**: Switching from one agent (or laptop) to another forces you to manually re-explain architecture, progress, and filenames.
 
-装好 **Git** 和 **uv** 两个软件：
+`agent-kit` solves both with a **Zero-Command + Zero-Filename** architecture:
 
-- **Git**：Windows 用 `winget install Git.Git`；macOS 用 `xcode-select --install`；Linux 用 `sudo apt install git`。
-- **uv**：Windows PowerShell 跑 `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`；macOS/Linux 跑 `curl -LsSf https://astral.sh/uv/install.sh | sh`。装完**重开终端**。
+```text
+[AI Agents]  Claude Code / Codex / Antigravity / DeepSeek / Workbuddy / Pi / Grok / Hermes / MiniMax
+                                   │  (Standard MCP + AGENTS.md / CLAUDE.md)
+                                   ▼
+[Gateway]    agent-kit MCP Server (7 tools)  +  Git Hooks (pre-commit / post-commit / post-merge)
+                                   │  (Deterministic Python Compiler)
+                                   ▼
+[SSOT Repo]  agent-kit Git Meta-Repo (core/ + packs/ + skills/ + adapters/, local/ physically isolated)
+```
 
-验证：`git --version` 和 `uv --version` 都能打印版本号即可。
+### How It Compares
 
-## 快速开始
+| Dimension | Static `AGENTS.md` | Single-Vendor Plugins | Heavy Vector-DB Memory | **agent-kit** |
+| :--- | :---: | :---: | :---: | :---: |
+| Cross-tool SSOT sync | Manual copy | Vendor-locked | Partial | **Auto-compiled via Git hooks** |
+| Runtime dependencies | None | Tool-specific | DB + Embeddings + Daemon | **2 packages (`mcp`, `pyyaml`)** |
+| Global context budget | Easily bloated | Varies | Unpredictable retrieval | **Strict ≤ 150 lines + on-demand `get_rules`** |
+| Cross-tool / cross-machine handoff | None | None | Probabilistic | **Deterministic `.agent-state/` + Git sync** |
+| Graceful fallback without MCP | Yes | No | No | **100% plain Markdown + CLI fallback** |
 
-在 agent-kit 目录内运行：
+---
 
+## 7 Built-in MCP Tools
+
+Just talk naturally to any connected agent:
+
+| MCP Tool | Natural Language Intent | What Happens Under the Hood |
+| :--- | :--- | :--- |
+| `init_project` | *"Connect this project to my framework"* | Detects tech stack, registers project, generates multi-agent entry & rules configs |
+| `get_handoff` | *"Continue where we left off"* | Silently loads `.agent-state/` (`HANDOFF.md`, `DECISIONS.md`, `SPEC.md`) + personal preferences |
+| `save_handoff` | *(Triggered on task wrap-up)* | Persists progress, decisions (append-only with timestamp), and spec; auto-pushes in `external` mode |
+| `get_rules` | *"Follow our FastAPI conventions"* | Routes via lightweight `INDEX.md`, returns matching `core/` or `packs/` rules + optional `golden/` code |
+| `run_on_linux` | *"Run pytest in WSL / remote Linux"* | Maps Windows/WSL paths, blocks dangerous commands, returns exit code + condensed error log |
+| `record_lesson` | *"Remember this pitfall for Python projects"* | Leak-scans content, appends rule to `core/` or `packs/`, refreshes `INDEX.md`, commits & auto-syncs all projects |
+| `doctor_check` | *"Check framework health"* | Verifies LF endings, `local/` git-ignore isolation, hook permissions, WSL/SSH connectivity, and sync conflicts |
+
+---
+
+## Supported Agents & Output Paths
+
+`sync.py` generates a minimal, non-redundant set of deterministic files (byte-for-byte idempotent, with SHA-256 drift detection so manual edits are never silently overwritten):
+
+- **`AGENTS.md`** (≤ 150 lines): Open-standard entry natively read by **Codex, Antigravity, Workbuddy, Pi, Grok CLI, Hermes, MiniMax Code, Kimi Code**.
+- **`CLAUDE.md` + `.claude/rules/`**: Native **Claude Code** entry & rules directory (also compatible with Grok CLI / Pi / Hermes / MiniMax Code).
+- **`.agents/rules/`**: **Antigravity** rules directory.
+- **`.codebuddy/rules/`**: **Workbuddy** rules directory.
+- **DeepSeek harness**: Connects directly via MCP (`get_rules` / `get_handoff`), no extra project files needed.
+
+---
+
+## Quick Start (3 Minutes)
+
+### Prerequisites
+Install **Git** and **[uv](https://docs.astral.sh/uv/)**:
+- **Git**: `winget install Git.Git` (Windows) · `xcode-select --install` (macOS) · `sudo apt install git` (Linux)
+- **uv**:
+  - Windows PowerShell: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+  - macOS / Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+
+### 1. Clone & Bootstrap
 ```bash
+git clone https://github.com/TheSkyLife/agent-kit.git
+cd agent-kit
 uv sync
 uv run python scripts/doctor.py --init
 ```
 
-`--init` 会：生成 `local/.env`、安装三个 git 钩子（pre-commit / post-commit / post-merge）、输出**适配本机路径的 MCP 挂载片段**并自检环境。
+`--init` automatically:
+1. Creates `local/.env` from `local/.env.example` (git-ignored).
+2. Installs `pre-commit` (leak scan + `INDEX.md` sync), `post-commit` (background sync), and `post-merge` (multi-machine pull sync) hooks with `chmod 755` on POSIX.
+3. Prints a ready-to-paste `mcpServers` JSON snippet adapted to your machine (using the absolute `uv` path to prevent macOS GUI `ENOENT` issues).
+4. Runs a full environment health check.
 
-把打印出的 MCP 片段粘贴到你的 AI 工具（Claude Code / Codex / DeepSeek Harness 等）的 MCP 配置里，重启后对工具说一句「检查一下框架环境状态」即可验证。
+### 2. Mount MCP in Your Agent(s)
+Paste the JSON printed by `--init` into your agent's MCP config, or for Claude Code run:
+```bash
+claude mcp add --scope user agent-kit -- uv --directory <path-to-agent-kit> run mcp_server/server.py
+```
 
-> **完整的小白图文版部署步骤（含 .env 逐字段说明、各工具挂载示例、FAQ）见《agent-kit 使用说明书》。**
+### 3. Verify
+Restart your agent and say: **"Check framework health"** (or **"Connect this project to my framework"** inside any project).
 
-> **macOS 提示**：桌面/GUI 应用不继承 shell PATH，`--init` 会检测 `uv` 并优先输出其绝对路径（回退 `"uv"`）；钩子自动 `chmod 755` 并在开头补齐 Homebrew 与用户本地产物 PATH。
+---
 
-## 产物路径
+## Repository Layout
 
-- 根级 `AGENTS.md`：通用开放标准常驻入口（≤150 行，原生支持 Codex / Antigravity / Workbuddy / Pi / Grok CLI / Hermes / MiniMax Code / Kimi Code）
-- 根级 `CLAUDE.md` + `.claude/rules/`：Claude Code 入口与规则目录（同时兼容 Grok CLI / Pi 等，随项目入库共享）
-- `.agents/rules/`：Antigravity 规则目录（随项目入库共享）
-- `.codebuddy/rules/`：Workbuddy 规则目录（随项目入库共享）
-- DeepSeek harness：走 MCP 网关（get_rules / get_handoff），不生成项目级文件
+```text
+agent-kit/
+├── mcp_server/     # FastMCP gateway (server.py) & cross-platform path bridge (path_bridge.py)
+├── core/           # Universal protocols (implicit-protocol, workflow, clean-code, routing)
+├── packs/          # Tech-stack rule packs + golden/ reference code samples
+├── skills/         # Self-contained deterministic Python skills (Skill-as-Code)
+├── adapters/       # Multi-agent compilation targets (targets.yaml)
+├── hooks/          # Git hooks (pre-commit, post-commit, post-merge)
+├── scripts/        # Deterministic CLI engines (sync.py, doctor.py, index_gen.py)
+├── local/          # Private machine config (physically git-ignored via local/.gitignore)
+├── tests/          # Cross-platform pytest suite (100+ tests)
+└── INDEX.md        # Auto-maintained lightweight semantic routing index
+```
 
-## 规则语言
+---
 
-中文为主，代码与命令为英文。
+## Contributing
+
+Contributions are warmly welcome! Easy ways to get started:
+- **Add a tech-stack pack** under `packs/<stack>/` (`rules.md` + `golden/` samples)
+- **Add a new agent adapter** in `adapters/targets.yaml` (5 lines of YAML!)
+- **Contribute a cross-platform skill** under `skills/<name>/`
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and local test commands.
+
+## License
+
+[GNU General Public License v3.0 (GPL-3.0)](LICENSE)

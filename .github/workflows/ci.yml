@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --python ${{ matrix.python-version }}
+
+      - name: Run unit tests
+        run: uv run pytest -v
+
+      - name: Run environment check
+        run: uv run python scripts/doctor.py --check
+
+      - name: Run leak detection scan
+        run: uv run python scripts/doctor.py --check-leaks
+
+      - name: Verify INDEX.md is up to date
+        run: |
+          uv run python -c "import sys; sys.path.insert(0, 'scripts'); import index_gen; assert index_gen.INDEX.read_text(encoding='utf-8') == index_gen.refresh(), 'INDEX.md is out of date. Run: uv run python scripts/index_gen.py'"
