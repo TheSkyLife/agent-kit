@@ -13,9 +13,10 @@ fi
 
 LOG="$AGENT_KIT/local/sync.log"
 
-# 限长：进入时截断仅保留最近 200 行，防止日志无限膨胀
+# 限长：进入时截断仅保留最近 200 行，防止日志无限膨胀（尽力而为，失败静默不阻断）
 if [ -f "$LOG" ]; then
-    tail -n 200 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
+    tail -n 200 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG" 2>/dev/null
+    rm -f "$LOG.tmp" 2>/dev/null
 fi
 
 (
