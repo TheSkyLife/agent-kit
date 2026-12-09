@@ -44,3 +44,13 @@
 
 - **适配层收敛**：顺应业界向 `AGENTS.md` 与统一 Skill 规范收敛的趋势，减少 `adapters/targets.yaml` 对各家私有目录的冗余适配，将维护精力聚焦在 MCP 意图网关与规则包分发。
 - **开源协议评估**：评估将 `pyproject.toml` 中的 `GPL-3.0-only` 调整为 `MIT` 或 `Apache-2.0` 的可行性，以降低企业团队与商业工具链集成时的法务阻力。
+
+## 六、提升用户易用性与零门槛体验
+
+降低首次安装、跨机配置与日常排错的心智负担，让“3 分钟配置”压缩到“30 秒开箱即用”：
+
+- **MCP 自动探测与安全写入**：`doctor.py --init` 自动扫描本机已安装的 AI 客户端配置（如 Antigravity、Claude Code、Codex 等），在 `.bak` 备份后安全合并写入 `agent-kit` 节点，替代手动复制粘贴 JSON；同时探索基于 `uvx` 的免克隆启动方式。
+- **`doctor.py --fix` 一键自愈**：对 hook 权限、LF 换行符、`core.autocrlf`、`.gitignore` 漏配等高频问题提供自动修复能力；无法自动修复的（如 SSH 未授权）直接输出可执行命令。
+- **多机同步交互式向导**：提供 `doctor.py --setup-sync` 向导，用户只需输入私有 Git 仓库地址即可自动完成 `external` 目录克隆、`local/targets.override.yaml` 生成与连通性验证。
+- **人类可读的全局状态面板**：提供轻量 `status` 视图，一眼查看已纳管项目数、生效的 `packs/`、最近交接时间与待处理的 `.conflict` 漂移文件，消除黑盒感。
+- **冷启动偏好预设与批量接入**：在初始化时提供 2–3 套常见 `local/preferences.md` 模板一键选用，并支持扫描工作区目录批量接入已有 Git 项目。
