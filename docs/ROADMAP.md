@@ -54,3 +54,22 @@
 - **多机同步交互式向导**：提供 `doctor.py --setup-sync` 向导，用户只需输入私有 Git 仓库地址即可自动完成 `external` 目录克隆、`local/targets.override.yaml` 生成与连通性验证。
 - **人类可读的全局状态面板**：提供轻量 `status` 视图，一眼查看已纳管项目数、生效的 `packs/`、最近交接时间与待处理的 `.conflict` 漂移文件，消除黑盒感。
 - **冷启动偏好预设与批量接入**：在初始化时提供 2–3 套常见 `local/preferences.md` 模板一键选用，并支持扫描工作区目录批量接入已有 Git 项目。
+
+## 七、竞品生态对比与借鉴方向
+
+### 同类项目参考
+
+| 类别 | 代表项目 | 核心能力 | 相对 `agent-kit` 的差异 |
+| :--- | :--- | :--- | :--- |
+| 多端规则同步 | `rulesync` (`dyoshikawa/rulesync`) | 从 `.rulesync/` 向 20+ 工具生成、同步规则，支持 `import` 反向导入 | 专注规则同步，不管会话交接与经验沉淀 |
+| 多端规则同步 | `ai-rulez` (`Goldziher/ai-rulez`) | 单二进制 + `pre-commit` 分发 `.ai-rulez/` 规则，防配置漂移 | 无 MCP 网关与状态交接闭环 |
+| 多端规则同步 | `syncai` / `agents-md-sync` | 基于配置或 CI 校验保持 `AGENTS.md` / `CLAUDE.md` 等文件一致 | 偏向纯静态文件对齐 |
+| 跨工具交接记忆 | `ai-memory` (`akitaonrails`) | 面向多厂商 Agent 的会话交接协议（目标、失败测试、未竟事项） | 不负责多端规则同步与技术栈包管理 |
+| 跨工具共享记忆 | `shared-agent-memory` / `agentmemory` / `mcp-memory-service` | 基于 MCP + 知识图谱/混合检索 + 原生 Hook 自动采集持久记忆 | 偏重“检索式记忆”，缺少确定性规则包与工程校验 |
+
+### 生态位与可借鉴点
+
+- **差异化定位**：`agent-kit` 罕见地以极简依赖（`mcp` + `pyyaml`）同时覆盖“规则分发 + 确定性交接（`.agent-state/`）+ 经验闭环（`record_lesson`）+ 跨平台桥接（`run_on_linux`）”。
+- **向 `rulesync` 借鉴 `import` 能力**：支持老项目接入时自动扫描并反向导入已有的 `CLAUDE.md` / `.cursor/rules` / `AGENTS.md`，降低迁移成本。
+- **向 `agentmemory` 借鉴原生 Hook 采集**：结合宿主客户端生命周期 Hook 自动收集变更与报错，减少对模型自觉调用 `save_handoff` 的依赖。
+- **聚焦“Rule + Guardrail”空白区**：现有竞品大多停留在“同步文字”或“存储检索记忆”，将规则做成可机器校验、可度量复发率的工程闭环是建立长期护城河的关键。
