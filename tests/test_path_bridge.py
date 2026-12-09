@@ -51,6 +51,22 @@ def test_to_windows_plain_path_unchanged() -> None:
     assert out.replace("\\", "/") == "a/b/c"
 
 
+def test_to_wsl_windows_drive_backslash() -> None:
+    assert path_bridge.to_wsl("D:" + "\\" + "work" + "\\" + "app") == "/mnt/d/work/app"
+
+
+def test_to_wsl_windows_drive_forward() -> None:
+    assert path_bridge.to_wsl("C:/foo/bar") == "/mnt/c/foo/bar"
+
+
+def test_to_wsl_posix_unchanged() -> None:
+    assert path_bridge.to_wsl("/home/user/app") == "/home/user/app"  # leak-ignore: 测试夹具路径
+
+
+def test_to_wsl_expands_home() -> None:
+    assert path_bridge.to_wsl("~") == Path.home().as_posix()
+
+
 def test_resolve_expands_home() -> None:
     assert path_bridge.resolve("~") == str(Path.home())
 

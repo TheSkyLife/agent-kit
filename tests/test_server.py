@@ -104,3 +104,101 @@ def test_init_project_create_if_missing(tmp_path: Path, monkeypatch) -> None:
     r = server.init_project(str(proj), create_if_missing=True)
     assert proj.exists()
     assert "已接入" in r
+
+
+# === Phase 2：run_on_linux / record_lesson / doctor_check ===
+
+def test_run_on_linux_rejects_empty() -> None:
+    assert "为空" in server.run_on_linux("")
+
+
+def test_run_on_linux_rejects_dangerous() -> None:
+    assert "高危" in server.run_on_linux("rm -rf /")
+
+
+def test_run_on_linux_unknown_target() -> None:
+    assert "未知 target" in server.run_on_linux("echo hi", target="bogus")
+
+
+def test_is_dangerous_rm_root_only() -> None:
+    assert server._is_dangerous("rm -rf /") is not None
+    assert server._is_dangerous("rm -rf /tmp") is None  # 非根目录不拦截
+    assert server._is_dangerous("echo hello") is None
+
+
+def test_condense_log_keeps_error_and_tail() -> None:
+    raw = "line1\nline2\nTraceback (most recent call last):\nline3\nline4"
+    out = server._condense_log(raw)
+    assert "Traceback" in out
+    assert "line4" in out
+
+
+def test_condense_log_empty() -> None:
+    assert "无输出" in server._condense_log("")
+
+
+def test_map_command_for_wsl() -> None:
+    out = server._map_command_for_wsl("pytest D:" + "\\" + "work" + "\\" + "app")
+    assert "/mnt/d/work/app" in out
+
+
+def test_record_lesson_refuses_leak() -> None:
+    r = server.record_lesson("token=" + "abcdefgh12345678", "python-backend")
+    assert "敏感" in r
+
+
+def test_record_lesson_unknown_scope() -> None:
+    r = server.record_lesson("记住一个坑", "nonexistent-scope")
+    assert "未知 scope" in r
+
+
+def test_append_lesson_creates_section(tmp_path: Path) -> None:
+    f = tmp_path / "rules.md"
+    f.write_text("# 规则\n\n## 正文\n\n内容\n", encoding="utf-8")
+    server._append_lesson(f, "不要用 asyncio 在同步函数里")
+    text = f.read_text(encoding="utf-8")
+    assert "## 经验教训" in text
+    assert "asyncio" in text
+    assert "## 正文" in text  # 原内容保留
+
+
+def test_append_lesson_appends_to_existing(tmp_path: Path) -> None:
+    f = tmp_path / "rules.md"
+    f.write_text("# 规则\n\n## 经验教训\n\n- [2026-01-01] 旧坑\n", encoding="utf-8")
+    server._append_lesson(f, "新坑")
+    text = f.read_text(encoding="utf-8")
+    assert "旧坑" in text
+    assert "新坑" in text
+
+
+def test_record_lesson_full_flow(tmp_path: Path, monkeypatch) -> None:
+    target = tmp_path / "lesson.md"
+    target.write_text("# 标题\n\n正文\n", encoding="utf-8")
+    monkeypatch.setattr(server, "_resolve_lesson_target", lambda scope: target)
+    idx = tmp_path / "INDEX.md"
+    monkeypatch.setattr(server.index_gen, "INDEX", idx)
+    monkeypatch.setattr(server.index_gen, "refresh", lambda: "# idx")
+
+    calls: list[str] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(" ".join(cmd))
+        class R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+        return R()
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    r = server.record_lesson("记住这个坑：X", "python-backend")
+    assert "已沉淀" in r
+    assert "X" in target.read_text(encoding="utf-8")
+    assert idx.read_text(encoding="utf-8") == "# idx"
+    joined = " ".join(calls)
+    assert "add" in joined
+    assert "commit" in joined
+
+
+def test_doctor_check_returns_report() -> None:
+    r = server.doctor_check()
+    assert "环境检查" in r

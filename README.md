@@ -8,7 +8,7 @@
 
 ## 组成
 
-- `mcp_server/`：MCP 工具（init_project / get_handoff / save_handoff / get_rules）
+- `mcp_server/`：MCP 工具（init_project / get_handoff / save_handoff / get_rules / run_on_linux / record_lesson / doctor_check）
 - `core/`：通用规则（隐式协议 / 工作流 / 整洁代码 / 路由）
 - `packs/`：技术栈规则包（python-backend / data-analysis / web-frontend，含 golden/ 黄金样本）
 - `adapters/`：四端适配配置（targets.yaml）

@@ -2,12 +2,22 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 
 def to_posix(path: str | os.PathLike) -> str:
     """转 POSIX 正斜杠路径（展开 ~；兼容 Windows 盘符、macOS/Linux 家目录、带空格路径）。"""
     return Path(path).expanduser().as_posix().replace("\\", "/")
+
+
+def to_wsl(path: str | os.PathLike) -> str:
+    """Windows 盘符路径 → WSL2 挂载路径（盘符转 /mnt/<盘符>/...）；POSIX 路径原样返回。"""
+    s = str(path)
+    m = re.match(r"^([A-Za-z]):[\\/](.*)$", s)
+    if m:
+        return f"/mnt/{m.group(1).lower()}/{m.group(2).replace('\\', '/')}"
+    return to_posix(s)
 
 
 def to_windows(path: str | os.PathLike) -> str:
