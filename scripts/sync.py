@@ -298,6 +298,37 @@ def register_project(project: Path) -> None:
     LOCAL_REGISTRY.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
+def prune_registry() -> int:
+    """清理 local/registry.json 中已失效的项目路径；顺带把历史遗留的 local: 冒号 ID 归一化为 local_。"""
+    if not LOCAL_REGISTRY.exists():
+        print("local/registry.json 不存在")
+        return 0
+    data = json.loads(LOCAL_REGISTRY.read_text(encoding="utf-8"))
+    projects = data.get("projects", [])
+    kept: list[dict] = []
+    removed: list = []
+    for p in projects:
+        if isinstance(p, str):
+            p = {"id": _project_id(Path(p)), "path": p}  # 迁移旧格式
+        elif not isinstance(p, dict):
+            removed.append(p)
+            continue
+        pid = p.get("id", "")
+        if isinstance(pid, str) and pid.startswith("local:"):
+            p["id"] = "local_" + pid[len("local:"):]  # 归一化冒号 ID（NTFS 非法字符）
+        path = p.get("path", "")
+        if path and Path(path).expanduser().exists():
+            kept.append(p)
+        else:
+            removed.append(p)
+    data["projects"] = kept
+    LOCAL_REGISTRY.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    for p in removed:
+        print(f"已剔除（不存在）：{p.get('path', p) if isinstance(p, dict) else p}")
+    print(f"registry 清理完成：保留 {len(kept)} 项，剔除 {len(removed)} 项")
+    return 0
+
+
 def parse_index(index_path: Path) -> list[tuple[list[str], str]]:
     out = []
     for line in index_path.read_text(encoding="utf-8").splitlines():
@@ -336,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="agent-kit 同步器")
     parser.add_argument("--project", type=str, help="业务项目根路径")
     parser.add_argument("--all", action="store_true", help="同步 local/registry.json 中登记的所有项目")
+    parser.add_argument("--prune-registry", action="store_true", help="清理 registry 中失效项目路径并归一化旧 ID")
     args = parser.parse_args(argv)
 
     config = load_config()
@@ -360,6 +392,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"跳过（不存在）：{p}")
         return 0
+
+    if args.prune_registry:
+        return prune_registry()
 
     parser.print_help()
     return 1

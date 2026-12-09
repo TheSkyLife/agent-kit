@@ -155,3 +155,32 @@ def test_sync_project_external_skips_state_dir(tmp_path: Path) -> None:
     config["external_state_dir"] = str(tmp_path / "ext")
     sync.sync_project(tmp_path, config)
     assert not (tmp_path / ".agent-state").exists()  # external 模式不建项目内空状态目录
+
+
+def test_prune_registry_removes_missing(tmp_path: Path, monkeypatch) -> None:
+    import json
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    missing = tmp_path / "missing"
+    reg = tmp_path / "registry.json"
+    reg.write_text(json.dumps({"projects": [
+        {"id": "local_aaa", "path": str(existing)},
+        {"id": "local_bbb", "path": str(missing)},
+    ]}), encoding="utf-8")
+    monkeypatch.setattr(sync, "LOCAL_REGISTRY", reg)
+    assert sync.prune_registry() == 0
+    data = json.loads(reg.read_text(encoding="utf-8"))
+    assert [p["path"] for p in data["projects"]] == [str(existing)]
+
+
+def test_prune_registry_normalizes_colon_id(tmp_path: Path, monkeypatch) -> None:
+    import json
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    reg = tmp_path / "registry.json"
+    reg.write_text(json.dumps({"projects": [{"id": "local:abc123", "path": str(proj)}]}), encoding="utf-8")
+    monkeypatch.setattr(sync, "LOCAL_REGISTRY", reg)
+    sync.prune_registry()
+    data = json.loads(reg.read_text(encoding="utf-8"))
+    assert data["projects"][0]["id"] == "local_abc123"
+    assert ":" not in data["projects"][0]["id"]

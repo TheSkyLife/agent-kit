@@ -128,6 +128,7 @@ def test_check_env_darwin_prints_hooks(capsys, monkeypatch) -> None:
     monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
     monkeypatch.setattr(doctor, "_check_hooks_executable", lambda: (True, "钩子可执行权限正常（3 个）"))
     monkeypatch.setattr(doctor, "_check_local_env", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_sync_conflicts", lambda: (True, "无未处理同步冲突"))
     rc = doctor.check_env()
     out = capsys.readouterr().out
     assert rc == 0
@@ -141,7 +142,49 @@ def test_check_env_windows_no_hooks_line(capsys, monkeypatch) -> None:
     monkeypatch.setattr(doctor, "_check_local_gitignored", lambda: (True, "ok"))
     monkeypatch.setattr(doctor, "_check_hooks_executable", lambda: (True, "钩子可执行权限正常"))
     monkeypatch.setattr(doctor, "_check_local_env", lambda: (True, "ok"))
+    monkeypatch.setattr(doctor, "_check_sync_conflicts", lambda: (True, "无未处理同步冲突"))
     rc = doctor.check_env()
     out = capsys.readouterr().out
     assert rc == 0
     assert "钩子权限" not in out
+
+
+# ---- 扫描保护：二进制 / 超大文件跳过 + 同步冲突扫描 ----
+
+
+def test_check_leaks_skips_binary_file(tmp_path: Path) -> None:
+    # 含 NUL 空字节的文件整体跳过，不扫、不误报（文本部分拼接构造，避免源文件含字面密钥）
+    content = ("api_key = '" + "abcdefgh12345678" + "'\n").encode() + b"\x00\x01\x02"
+    (tmp_path / "data.bin").write_bytes(content)
+    assert doctor.check_leaks(tmp_path) == 0
+
+
+def test_check_leaks_skips_large_file(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(doctor, "MAX_SCAN_BYTES", 10)
+    content = ("api_key = '" + "abcdefgh12345678" + "'\n") * 10
+    (tmp_path / "big.csv").write_text(content, encoding="utf-8")
+    assert doctor.check_leaks(tmp_path) == 0
+
+
+def test_check_sync_conflicts_detects(tmp_path: Path, monkeypatch) -> None:
+    import json
+    proj = tmp_path / "proj"
+    (proj / ".agents" / "rules").mkdir(parents=True)
+    (proj / ".agents" / "rules" / "workflow.md.conflict").write_text("x", encoding="utf-8")
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local" / "registry.json").write_text(
+        json.dumps({"projects": [{"id": "local_x", "path": str(proj)}]}), encoding="utf-8"
+    )
+    monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
+    ok, msg = doctor._check_sync_conflicts()
+    assert not ok
+    assert "冲突" in msg
+
+
+def test_check_sync_conflicts_clean(tmp_path: Path, monkeypatch) -> None:
+    import json
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local" / "registry.json").write_text(json.dumps({"projects": []}), encoding="utf-8")
+    monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
+    ok, msg = doctor._check_sync_conflicts()
+    assert ok

@@ -80,3 +80,27 @@ def test_state_dir_external_no_colon_roundtrip(tmp_path: Path, monkeypatch) -> N
     assert "跨机规格" in got
     assert not (proj / ".agent-state").exists()  # external 不落项目内
     assert len(list(ext.glob("local_*/.agent-state"))) == 1
+
+
+def test_get_rules_include_golden_inlines_content() -> None:
+    r = server.get_rules("fastapi", include_golden=True)
+    assert "===== packs/python-backend/golden/" in r  # 内联段落（含正文）
+    r2 = server.get_rules("fastapi", include_golden=False)
+    assert "（黄金样本" in r2
+    assert "===== packs/python-backend/golden/" not in r2  # 不内联时仅路径提示
+
+
+def test_init_project_refuses_missing_dir(tmp_path: Path) -> None:
+    missing = tmp_path / "does-not-exist"
+    r = server.init_project(str(missing))
+    assert "不存在" in r
+    assert not missing.exists()  # 未乱建目录
+
+
+def test_init_project_create_if_missing(tmp_path: Path, monkeypatch) -> None:
+    proj = tmp_path / "new-proj"
+    monkeypatch.setattr(server.sync_mod, "register_project", lambda p: None)
+    monkeypatch.setattr(server.sync_mod, "sync_project", lambda p, c: {"stacks": [], "results": []})
+    r = server.init_project(str(proj), create_if_missing=True)
+    assert proj.exists()
+    assert "已接入" in r

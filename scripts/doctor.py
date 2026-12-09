@@ -29,12 +29,25 @@ LEAK_PATTERNS = [
 # 本地缓存/依赖目录排除；tests/ 不再整体排除，夹具里的假密钥用行内 `# leak-ignore` 标记豁免
 EXCLUDED_DIRS = {".git", ".agent-kit", ".agent-state", ".venv", "venv", "node_modules", "__pycache__", "local"}
 
+# 扫描保护：含 NUL 空字节按二进制跳过；超过 2MB 的大文件（图片/PDF/数据集）跳过，避免拖慢提交并误报
+BINARY_PEEK_BYTES = 4096
+MAX_SCAN_BYTES = 2 * 1024 * 1024
+
 HOOK_NAMES = ("post-commit", "post-merge", "pre-commit")
 
 
 def _is_excluded(path: Path, project: Path) -> bool:
     rel = path.relative_to(project)
     return any(part in EXCLUDED_DIRS for part in rel.parts)
+
+
+def _is_binary_file(path: Path) -> bool:
+    """读前 4KB 判定是否二进制（含 NUL 空字节）；读取失败按二进制跳过。"""
+    try:
+        with path.open("rb") as fh:
+            return b"\x00" in fh.read(BINARY_PEEK_BYTES)
+    except OSError:
+        return True
 
 
 def install_hooks(project: Path) -> None:
@@ -109,6 +122,33 @@ def _uv_command() -> str:
     return shutil.which("uv") or "uv"
 
 
+def _check_sync_conflicts() -> tuple[bool, str]:
+    """扫描已登记项目是否存在未处理的同步冲突残留（.conflict）。"""
+    try:
+        data = json.loads((AGENT_KIT / "local" / "registry.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return (True, "未登记项目（registry 缺失）")
+    projects = [p.get("path", "") if isinstance(p, dict) else p for p in data.get("projects", [])]
+    scan_dirs = [Path("."), Path(".agents") / "rules", Path(".codebuddy") / "rules"]
+    found: list[str] = []
+    for path in projects:
+        if not path:
+            continue
+        root = Path(path).expanduser()
+        if not root.is_dir():
+            continue
+        for sub in scan_dirs:
+            d = root / sub
+            if not d.is_dir():
+                continue
+            for p in d.glob("*.conflict"):
+                found.append(str(p))
+    if found:
+        preview = "；".join(found[:5]) + (" …" if len(found) > 5 else "")
+        return (False, f"发现 {len(found)} 个未处理同步冲突：{preview}")
+    return (True, "无未处理同步冲突")
+
+
 def check_env() -> int:
     print("== agent-kit 环境自检 ==")
     hard = [
@@ -133,6 +173,8 @@ def check_env() -> int:
         print(f"[{'OK' if hook_ok else '警告'}] 钩子权限: {hook_msg}")
     env_ok, env_msg = _check_local_env()
     print(f"[{'OK' if env_ok else '未配置'}] local/.env: {env_msg}")
+    conf_ok, conf_msg = _check_sync_conflicts()
+    print(f"[{'OK' if conf_ok else '警告'}] 同步冲突: {conf_msg}")
     print("环境检查" + ("通过" if hard_ok else "存在缺失项（git/python/uv 为必需）"))
     return 0 if hard_ok else 1
 
@@ -192,6 +234,13 @@ def check_leaks(project: Path) -> int:
     for p in targets:
         if not p.exists():
             continue
+        try:
+            if p.stat().st_size > MAX_SCAN_BYTES:
+                continue  # 超大文件（图片/PDF/数据集）跳过
+        except OSError:
+            continue
+        if _is_binary_file(p):
+            continue  # 二进制文件跳过，避免误报
         for lineno, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
             if "leak-ignore" in line.lower():
                 continue  # 显式豁免标记（如单测夹具中的伪造密钥/路径）

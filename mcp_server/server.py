@@ -27,10 +27,13 @@ def _state_dir(project: Path) -> Path:
 
 
 @mcp.tool()
-def init_project(project_path: str) -> str:
-    """把空白业务项目接入 agent-kit：识别技术栈，生成四端配置与隐式交接目录。"""
+def init_project(project_path: str, create_if_missing: bool = False) -> str:
+    """把空白业务项目接入 agent-kit：识别技术栈，生成多端配置与隐式交接目录（目标目录默认须已存在）。"""
     project = Path(project_path).expanduser().resolve()
-    project.mkdir(parents=True, exist_ok=True)
+    if not project.exists():
+        if not create_if_missing:
+            return f"错误：项目目录不存在 {project}（若确需新建请显式传 create_if_missing=True）"
+        project.mkdir(parents=True, exist_ok=True)
     config = sync_mod.load_config()
     result = sync_mod.sync_project(project, config)
     sync_mod.register_project(project)
@@ -85,8 +88,8 @@ def save_handoff(project_path: str, handoff: str = "", decisions: str = "", spec
 
 
 @mcp.tool()
-def get_rules(topic: str) -> str:
-    """按关键词拉取规则正文（core/ 或 packs/），未命中返回索引；命中 pack 会附带 golden/ 黄金样本路径。"""
+def get_rules(topic: str, include_golden: bool = False) -> str:
+    """按关键词拉取规则正文（core/ 或 packs/），未命中返回索引；命中 pack 附带 golden/ 样本（include_golden=True 时内联正文）。"""
     index = sync_mod.AGENT_KIT / "INDEX.md"
     if not index.exists():
         return "（INDEX.md 不存在）"
@@ -115,11 +118,15 @@ def get_rules(topic: str) -> str:
         out.append(f"===== {rel} =====\n{f.read_text(encoding='utf-8')}")
         golden_dir = f.parent / "golden"
         if golden_dir.is_dir():
-            samples = sorted(p.name for p in golden_dir.iterdir() if p.is_file())
+            samples = sorted((p for p in golden_dir.iterdir() if p.is_file()), key=lambda x: x.name)
             if samples:
                 parent = rel.rsplit("/", 1)[0]
-                paths = ", ".join(f"{parent}/golden/{s}" for s in samples)
-                out.append(f"（黄金样本：{paths}，可按需读取参考实现）")
+                if include_golden:
+                    for s in samples:
+                        out.append(f"===== {parent}/golden/{s.name} =====\n{s.read_text(encoding='utf-8')}")
+                else:
+                    paths = ", ".join(f"{parent}/golden/{s.name}" for s in samples)
+                    out.append(f"（黄金样本：{paths}，可传 include_golden=True 内联正文）")
     return "\n\n".join(out)
 
 

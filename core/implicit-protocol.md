@@ -24,7 +24,7 @@
 
 | 用户意图 | 工具 | 说明 |
 |----------|------|------|
-| "接入我的框架" / 初始化 | init_project(project_path) | 识别技术栈生成四端配置 |
+| "接入我的框架" / 初始化 | init_project(project_path) | 识别技术栈生成多端配置 |
 | "接着做" / 了解进度 | get_handoff(project_path) | 读隐式交接 |
 | "记一下" / 交接 | save_handoff(project_path, ...) | 写隐式交接 |
 | 询问规则 / 规范 | get_rules(topic) | 按关键词路由 |
