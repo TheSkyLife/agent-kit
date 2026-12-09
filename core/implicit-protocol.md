@@ -28,6 +28,9 @@
 | "接着做" / 了解进度 | get_handoff(project_path) | 读隐式交接 |
 | "记一下" / 交接 | save_handoff(project_path, ...) | 写隐式交接 |
 | 询问规则 / 规范 | get_rules(topic) | 按关键词路由 |
+| "去 WSL / Linux 跑测试" | run_on_linux(command, target) | 路径自动映射 + 高危拦截 + 日志精简 |
+| "把这个坑记下来" | record_lesson(summary, scope) | 脱敏后沉淀规则 + 自动提交 |
+| "检查框架状态" | doctor_check() | 一键环境体检 |
 
 ## 四、核心红线
 

@@ -51,6 +51,12 @@ def test_to_windows_plain_path_unchanged() -> None:
     assert out.replace("\\", "/") == "a/b/c"
 
 
+def test_to_windows_mnt_roundtrip() -> None:
+    # /mnt/d/... → 盘符形式（to_wsl 产出的 WSL2 路径可还原）
+    out = path_bridge.to_windows("/mnt/d/dev/app")
+    assert out.replace("\\", "/") == "D:/dev/app"
+
+
 def test_to_wsl_windows_drive_backslash() -> None:
     assert path_bridge.to_wsl("D:" + "\\" + "work" + "\\" + "app") == "/mnt/d/work/app"
 

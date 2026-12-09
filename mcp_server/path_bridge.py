@@ -16,15 +16,19 @@ def to_wsl(path: str | os.PathLike) -> str:
     s = str(path)
     m = re.match(r"^([A-Za-z]):[\\/](.*)$", s)
     if m:
-        return f"/mnt/{m.group(1).lower()}/{m.group(2).replace('\\', '/')}"
+        rest = m.group(2).replace("\\", "/")
+        return f"/mnt/{m.group(1).lower()}/{rest}"
     return to_posix(s)
 
 
 def to_windows(path: str | os.PathLike) -> str:
-    """POSIX 路径转 Windows（正斜杠 → 反斜杠并转盘符）。"""
+    """POSIX 路径转 Windows（正斜杠 → 反斜杠并转盘符；支持 /mnt/<盘符>/ 与 /<盘符>/ 两种 WSL 风格）。"""
     p = str(path).replace("/", "\\")
+    # 形如 /mnt/d/... 转盘符加冒号
+    if p.startswith("\\mnt\\") and len(p) >= 7 and p[5].isalpha() and p[6] == "\\":
+        p = p[5].upper() + ":" + p[6:]
     # 形如 /d/... 的首段字母转盘符加冒号
-    if p.startswith("\\") and len(p) > 2 and p[2] == "\\" and p[1].isalpha():
+    elif p.startswith("\\") and len(p) > 2 and p[2] == "\\" and p[1].isalpha():
         p = p[1].upper() + ":" + p[2:]
     return p
 

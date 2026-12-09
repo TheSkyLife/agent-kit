@@ -207,7 +207,8 @@ def run_on_linux(command: str, target: str = "wsl") -> str:
     danger = _is_dangerous(cmd)
     if danger:
         return f"错误：命令疑似高危操作（{danger}），已拒绝执行。"
-    tgt = (target or "wsl").strip().lower()
+    target_raw = (target or "wsl").strip()
+    tgt = target_raw.lower()
     env = _load_env()
     if tgt == "wsl":
         if shutil.which("wsl") is None:
@@ -215,11 +216,17 @@ def run_on_linux(command: str, target: str = "wsl") -> str:
         distro = env.get("WSL_DISTRO")
         args = ["wsl"] + (["-d", distro] if distro else []) + ["-e", "bash", "-lc", _map_command_for_wsl(cmd)]
         label = f"wsl{(' -d ' + distro) if distro else ''}"
-    elif tgt.startswith("ssh"):
-        host = tgt[4:].strip() if len(tgt) > 4 else env.get("SSH_ALIAS")
+    elif tgt == "ssh":
+        host = env.get("SSH_ALIAS")
         if not host:
-            return "错误：target 为 ssh 但未提供主机（请用 target='ssh:<别名>' 或在 local/.env 配置 SSH_ALIAS）"
-        args = ["ssh", host, cmd]
+            return "错误：target=ssh 需在 local/.env 配置 SSH_ALIAS，或改用 target='ssh:<别名>'"
+        args = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, cmd]
+        label = f"ssh {host}"
+    elif tgt.startswith("ssh:"):
+        host = target_raw[4:].strip()
+        if not host:
+            return "错误：target='ssh:' 后未提供主机别名"
+        args = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, cmd]
         label = f"ssh {host}"
     elif tgt in ("local", "posix", "native"):
         args = ["bash", "-lc", cmd]
@@ -238,6 +245,8 @@ def run_on_linux(command: str, target: str = "wsl") -> str:
 
 def _resolve_lesson_target(scope: str) -> Path | None:
     s = scope.strip().lower()
+    if not re.fullmatch(r"[a-z0-9-]+", s) or s == "implicit-protocol":
+        return None
     pack = AGENT_KIT / "packs" / s / "rules.md"
     if pack.exists():
         return pack
@@ -249,7 +258,7 @@ def _resolve_lesson_target(scope: str) -> Path | None:
 
 def _list_lesson_scopes() -> str:
     packs = sorted(f.parent.name for f in (AGENT_KIT / "packs").glob("*/rules.md"))
-    cores = sorted(f.stem for f in (AGENT_KIT / "core").glob("*.md"))
+    cores = sorted(f.stem for f in (AGENT_KIT / "core").glob("*.md") if f.stem != "implicit-protocol")
     return "、".join(cores + packs)
 
 
@@ -297,7 +306,7 @@ def record_lesson(summary: str, scope: str) -> str:
     if r1.returncode != 0:
         return f"已写入 {rel}，但 git add 失败：{r1.stderr.strip()[:200]}"
     r2 = subprocess.run(
-        ["git", "-C", str(AGENT_KIT), "commit", "-m", f"docs(lesson): {title}"],
+        ["git", "-C", str(AGENT_KIT), "commit", "--only", "-m", f"docs(lesson): {title}", "--", rel, "INDEX.md"],
         capture_output=True, encoding="utf-8", errors="replace", check=False,
     )
     if r2.returncode != 0:

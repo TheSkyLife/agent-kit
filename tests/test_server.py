@@ -120,6 +120,30 @@ def test_run_on_linux_unknown_target() -> None:
     assert "未知 target" in server.run_on_linux("echo hi", target="bogus")
 
 
+def test_run_on_linux_ssh_foo_not_ssh() -> None:
+    # startswith("ssh") 宽松匹配已修：ssh_foo 应判为未知 target 而非 ssh 分支
+    assert "未知 target" in server.run_on_linux("echo hi", target="ssh_foo")
+
+
+def test_run_on_linux_ssh_preserves_alias_case(monkeypatch) -> None:
+    captured: dict[str, list[str]] = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = args
+        class R:
+            returncode = 0
+            stdout = "ok"
+            stderr = ""
+        return R()
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    r = server.run_on_linux("echo hi", target="ssh:Prod-Server")
+    assert "Prod-Server" in captured["args"]  # 别名保留大小写（不整体 lower）
+    assert "BatchMode=yes" in captured["args"]
+    assert "ConnectTimeout=10" in captured["args"]
+    assert "ok" in r
+
+
 def test_is_dangerous_rm_root_only() -> None:
     assert server._is_dangerous("rm -rf /") is not None
     assert server._is_dangerous("rm -rf /tmp") is None  # 非根目录不拦截
@@ -150,6 +174,20 @@ def test_record_lesson_refuses_leak() -> None:
 def test_record_lesson_unknown_scope() -> None:
     r = server.record_lesson("记住一个坑", "nonexistent-scope")
     assert "未知 scope" in r
+
+
+def test_record_lesson_scope_traversal_rejected() -> None:
+    r = server.record_lesson("记住一个坑", "../etc")
+    assert "未知 scope" in r
+
+
+def test_record_lesson_scope_implicit_protocol_rejected() -> None:
+    r = server.record_lesson("记住一个坑", "implicit-protocol")
+    assert "未知 scope" in r
+
+
+def test_list_lesson_scopes_excludes_implicit_protocol() -> None:
+    assert "implicit-protocol" not in server._list_lesson_scopes()
 
 
 def test_append_lesson_creates_section(tmp_path: Path) -> None:
@@ -197,6 +235,7 @@ def test_record_lesson_full_flow(tmp_path: Path, monkeypatch) -> None:
     joined = " ".join(calls)
     assert "add" in joined
     assert "commit" in joined
+    assert "--only" in joined  # 只提交规则文件与索引，不带用户暂存的无关改动
 
 
 def test_doctor_check_returns_report() -> None:
