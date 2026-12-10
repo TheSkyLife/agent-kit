@@ -73,3 +73,15 @@
 - **向 `rulesync` 借鉴 `import` 能力**：支持老项目接入时自动扫描并反向导入已有的 `CLAUDE.md` / `.cursor/rules` / `AGENTS.md`，降低迁移成本。
 - **向 `agentmemory` 借鉴原生 Hook 采集**：结合宿主客户端生命周期 Hook 自动收集变更与报错，减少对模型自觉调用 `save_handoff` 的依赖。
 - **聚焦“Rule + Guardrail”空白区**：现有竞品大多停留在“同步文字”或“存储检索记忆”，将规则做成可机器校验、可度量复发率的工程闭环是建立长期护城河的关键。
+
+## 八、多 Agent 盲审与角色视角隔离机制
+
+解决“实施者与审查者共享全量交接导致确认偏误（偷看自评）”以及“多 Agent 接力/并发时的状态冲突与死循环”问题：
+
+- **显式阶段状态机**：在 `.agent-state/` 引入轻量阶段元数据（`phase`: `planning` → `implementing` → `ready_for_review` → `fixing` → `done`，附 `last_author` 与 `review_round`）。`get_handoff(role="auto")` 默认依据 `phase` 自动切换视图，避免靠模型猜测角色。
+- **信息四层隔离**：
+  1. **公共契约层（`SPEC` + `DECISIONS`）**：验收标准与已确认的客观约束/技术妥协，全员可见，避免已知妥协被误报。
+  2. **实施工作层（`HANDOFF`）**：仅 `implementer` / `fixer` 可见，对 `reviewer` **物理屏蔽**；写入方式改为按 `[author]` / 任务分段追加，防止多 Agent 接力时互相覆写抹掉进度。
+  3. **机器客观证据层（`EVIDENCE`）**：由确定性脚本自动采集 `git diff --stat`、真实 `pytest`/`ruff` 退出码与精简日志，全员只读可见且 AI 不可篡改，防止“虚假测试通过”与只读审查盲区。
+  4. **独立审计层（`REVIEW`）**：审查者专用输出，与实施进度分离，形成“规划 → 实施 → 盲审 → 定向修复”闭环。
+- **问题分级与轮次熔断**：`REVIEW` 强制区分 `Blocker`（违反 `SPEC` / 明确 Bug / 规范红线，必须修并打回 `fixing`）与 `Suggestion`（风格或抽象偏好，不阻断验收）；设置最大盲审轮次（如超过 2 轮仍有分歧则标记 `needs_human`），由人类裁决，杜绝多 Agent 审改死循环。
