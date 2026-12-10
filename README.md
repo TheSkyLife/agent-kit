@@ -23,7 +23,7 @@ When working across multiple AI coding tools (Claude Code, Codex, Antigravity, D
 [AI Agents]  Claude Code / Codex / Antigravity / DeepSeek / Workbuddy / Pi / Grok / Hermes / MiniMax
                                    │  (Standard MCP + AGENTS.md / CLAUDE.md)
                                    ▼
-[Gateway]    agent-kit MCP Server (7 tools)  +  Git Hooks (pre-commit / post-commit / post-merge)
+[Gateway]    agent-kit MCP Server (9 tools)  +  Git Hooks (pre-commit / post-commit / post-merge)
                                    │  (Deterministic Python Compiler)
                                    ▼
 [SSOT Repo]  agent-kit Git Meta-Repo (core/ + packs/ + skills/ + adapters/, local/ physically isolated)
@@ -57,7 +57,7 @@ Just talk naturally to any connected agent:
 | `record_lesson` | *"Remember this pitfall for Python projects"* | Leak-scans content, appends rule to `core/` or `packs/`, refreshes `INDEX.md`, commits & auto-syncs all projects |
 | `doctor_check` | *"Check framework health"* | Verifies LF endings, `local/` git-ignore isolation, hook permissions, WSL/SSH connectivity, and sync conflicts |
 
-> **Blind Review & Evidence Flow**: `collect_evidence(checks=[...])` → `save_handoff(task_id=..., phase="ready_for_review")` → `get_handoff(role="auto")` → `submit_review(verdict=..., task_id=..., review_version=..., review_request_id=...)`. Evidence statuses are `valid` / `missing` / `stale` / `timeout` / `failed` / `unstable` / `unavailable` / `tampered` / `corrupted` (**only `valid` can be approved**). Boundary: blind-review isolation is enforced via **MCP response view filtering** and metadata digest verification, not OS-level filesystem sandboxing.
+> **Blind Review & Evidence Flow**: `save_handoff(task_id=..., phase="implementing")` (lock or switch `task_id` first so task archiving never clears freshly collected evidence) → `collect_evidence(checks=[...])` → `save_handoff(phase="ready_for_review")` → `get_handoff(role="auto")` → `submit_review(verdict=..., task_id=..., review_version=..., review_request_id=...)`. Evidence statuses are `valid` / `missing` / `stale` / `timeout` / `failed` / `unstable` / `unavailable` / `tampered` / `corrupted` (**only `valid` can be approved**). Boundary: blind-review isolation is enforced via **MCP response view filtering** and metadata digest verification, not OS-level filesystem sandboxing.
 
 ---
 

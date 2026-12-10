@@ -23,7 +23,7 @@
 [交互层]  Claude Code / Codex / Antigravity / DeepSeek / Workbuddy / Pi / Grok / Hermes / MiniMax
                                    │  (标准 MCP 协议 + AGENTS.md / CLAUDE.md)
                                    ▼
-[网关层]  agent-kit MCP 服务（7 工具） +  Git 钩子（pre-commit / post-commit / post-merge）
+[网关层]  agent-kit MCP 服务（9 工具） +  Git 钩子（pre-commit / post-commit / post-merge）
                                    │  (确定性 Python 编译引擎)
                                    ▼
 [资产层]  agent-kit Git 元仓库（core/ + packs/ + skills/ + adapters/，local/ 物理隔离）
@@ -55,7 +55,7 @@
 | `record_lesson` | “记住这个坑，以后 Python 别再犯” | 防泄漏扫描 → 归档到 `core/` 或 `packs/` → 刷新索引 → 提交并推送全项目 |
 | `doctor_check` | “检查一下框架环境状态” | 校验 LF 换行符、`local/` 隔离、钩子权限、WSL/SSH 连通性与同步冲突 |
 
-> **盲审与证据闭环说明**：标准流程为 `collect_evidence(checks=[...])` → `save_handoff(task_id=..., phase="ready_for_review")` → `get_handoff(role="auto")` → `submit_review(verdict=..., task_id=..., review_version=..., review_request_id=...)`。证据状态包含 `valid` / `missing` / `stale` / `timeout` / `failed` / `unstable` / `unavailable` / `tampered` / `corrupted`，**仅 `valid` 允许审批通过**。能力边界：盲审隔离当前通过 **MCP 返回视图过滤** 与元数据摘要校验实现，不替代操作系统级文件系统隔离。
+> **盲审与证据闭环说明**：标准流程为 `save_handoff(task_id=..., phase="implementing")`（首次任务或切换任务时先锁定 `task_id`，避免切换归档清掉刚采集的证据）→ `collect_evidence(checks=[...])` → `save_handoff(phase="ready_for_review")` → `get_handoff(role="auto")` → `submit_review(verdict=..., task_id=..., review_version=..., review_request_id=...)`。证据状态包含 `valid` / `missing` / `stale` / `timeout` / `failed` / `unstable` / `unavailable` / `tampered` / `corrupted`，**仅 `valid` 允许审批通过**。能力边界：盲审隔离当前通过 **MCP 返回视图过滤** 与元数据摘要校验实现，不替代操作系统级文件系统隔离。
 
 ---
 
