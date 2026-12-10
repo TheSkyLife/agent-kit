@@ -25,8 +25,10 @@
 | 用户意图 | 工具 | 说明 |
 |----------|------|------|
 | "接入我的框架" / 初始化 | init_project(project_path) | 识别技术栈生成多端配置 |
-| "接着做" / 了解进度 | get_handoff(project_path) | 读隐式交接 |
-| "记一下" / 交接 | save_handoff(project_path, ...) | 写隐式交接 |
+| "接着做" / 了解进度 | get_handoff(project_path, role="auto") | 按阶段状态机做 MCP 视图隔离（盲审时过滤 HANDOFF） |
+| "记一下" / 交接 / 提审 | save_handoff(project_path, ..., phase) | 带锁原子写交接；切入 ready_for_review 采 Git 现场并核验证据 |
+| "提交盲审结论" | submit_review(project_path, verdict, review_version, task_id, review_request_id, blockers, suggestions) | 仅限 ready_for_review 提交；须携带 get_handoff 返回的 task_id / review_version / review_request_id；approve 须证据 valid；超轮次触发 needs_human |
+| "采集客观证据" | collect_evidence(project_path, checks) | 显式执行校验命令，前后采指纹写 EVIDENCE（missing/stale/timeout/failed/unstable/unavailable/tampered/corrupted 均不可通过） |
 | 询问规则 / 规范 | get_rules(topic) | 按关键词路由 |
 | "去 WSL / Linux 跑测试" | run_on_linux(command, target) | 路径自动映射 + 高危拦截 + 日志精简 |
 | "把这个坑记下来" | record_lesson(summary, scope) | 脱敏后沉淀规则 + 自动提交 |

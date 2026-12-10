@@ -23,7 +23,7 @@
 [交互层]  Claude Code / Codex / Antigravity / DeepSeek / Workbuddy / Pi / Grok / Hermes / MiniMax
                                    │  (标准 MCP 协议 + AGENTS.md / CLAUDE.md)
                                    ▼
-[网关层]  agent-kit MCP 服务（7 工具） +  Git 钩子（pre-commit / post-commit / post-merge）
+[网关层]  agent-kit MCP 服务（9 工具） +  Git 钩子（pre-commit / post-commit / post-merge）
                                    │  (确定性 Python 编译引擎)
                                    ▼
 [资产层]  agent-kit Git 元仓库（core/ + packs/ + skills/ + adapters/，local/ 物理隔离）
@@ -41,17 +41,21 @@
 
 ---
 
-## 7 个内置 MCP 工具（全自然语言驱动）
+## 9 个内置 MCP 工具（全自然语言驱动）
 
 | MCP 工具 | 日常自然语言说法 | 底层黑盒动作 |
 | :--- | :--- | :--- |
 | `init_project` | “给当前项目接入我的框架” | 识别技术栈、登记项目、生成多端入口与规则目录 |
-| `get_handoff` | “继续刚才的任务” | 静默读取 `.agent-state/`（交接/决策/规格）与个人偏好 |
-| `save_handoff` | *（阶段收尾时自动触发）* | 落盘进度与决策（带时间戳追加）；`external` 模式下后台自动推送 |
+| `get_handoff` | “继续刚才的任务 / 开始盲审” | 按阶段状态机做 MCP 视图过滤（`ready_for_review` 时过滤 `HANDOFF.md`），返回 `task_id`、`review_request_id`、`review_version` 与实时证据状态 |
+| `save_handoff` | *（阶段收尾 / 提审时触发）* | 带跨进程锁原子追加交接（切换 `task_id` 自动归档旧交接与审查）；禁止直接设为 `done`（人工结束用 `closed_by_human` + `reason`）；进入 `ready_for_review` 时仅采 Git 现场并核验证据 |
+| `collect_evidence` | “跑一下测试并采集客观证据” | 显式执行项目校验命令，前后采集代码指纹与真实退出码/耗时，写入带摘要校验的 `EVIDENCE.md` / `EVIDENCE.json` |
+| `submit_review` | “提交盲审结论” | 仅限 `ready_for_review` 阶段提交，强制校验 `task_id`、`review_version`、`review_request_id` 与证据状态；`approve` 须证据为 `valid`；超轮次触发 `needs_human` 熔断 |
 | `get_rules` | “按我们的 FastAPI 规范写接口” | 查轻量索引 `INDEX.md`，按需返回规范及可选内联 `golden/` 黄金样本 |
 | `run_on_linux` | “去 WSL / 远端 Linux 跑一下测试” | 自动映射路径、拦截高危命令，返回退出码与精简报错摘要 |
 | `record_lesson` | “记住这个坑，以后 Python 别再犯” | 防泄漏扫描 → 归档到 `core/` 或 `packs/` → 刷新索引 → 提交并推送全项目 |
 | `doctor_check` | “检查一下框架环境状态” | 校验 LF 换行符、`local/` 隔离、钩子权限、WSL/SSH 连通性与同步冲突 |
+
+> **盲审与证据闭环说明**：标准流程为 `save_handoff(task_id=..., phase="implementing")`（首次任务或切换任务时先锁定 `task_id`，避免切换归档清掉刚采集的证据）→ `collect_evidence(checks=[...])` → `save_handoff(phase="ready_for_review")` → `get_handoff(role="auto")` → `submit_review(verdict=..., task_id=..., review_version=..., review_request_id=...)`。证据状态包含 `valid` / `missing` / `stale` / `timeout` / `failed` / `unstable` / `unavailable` / `tampered` / `corrupted`，**仅 `valid` 允许审批通过**。能力边界：盲审隔离当前通过 **MCP 返回视图过滤** 与元数据摘要校验实现，不替代操作系统级文件系统隔离。
 
 ---
 
