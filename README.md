@@ -41,19 +41,23 @@ When working across multiple AI coding tools (Claude Code, Codex, Antigravity, D
 
 ---
 
-## 7 Built-in MCP Tools
+## 9 Built-in MCP Tools
 
 Just talk naturally to any connected agent:
 
 | MCP Tool | Natural Language Intent | What Happens Under the Hood |
 | :--- | :--- | :--- |
 | `init_project` | *"Connect this project to my framework"* | Detects tech stack, registers project, generates multi-agent entry & rules configs |
-| `get_handoff` | *"Continue where we left off"* | Silently loads `.agent-state/` (`HANDOFF.md`, `DECISIONS.md`, `SPEC.md`) + personal preferences |
-| `save_handoff` | *(Triggered on task wrap-up)* | Persists progress, decisions (append-only with timestamp), and spec; auto-pushes in `external` mode |
+| `get_handoff` | *"Continue where we left off / start blind review"* | Applies MCP view-level isolation by phase (filters `HANDOFF.md` in `ready_for_review`), returning `task_id`, `review_request_id`, `review_version`, and live evidence status |
+| `save_handoff` | *(Triggered on task wrap-up / review submission)* | Atomically appends handoff under a cross-process lock (auto-archives prior handoff/review on new `task_id`); forbids setting `done` directly (use `closed_by_human` + `reason`); `ready_for_review` captures Git snapshot & verifies evidence freshness |
+| `collect_evidence` | *"Run checks and collect objective evidence"* | Explicitly executes configured check commands with before/after workspace fingerprinting, writing `EVIDENCE.md` & integrity-checked `EVIDENCE.json` |
+| `submit_review` | *"Submit blind review verdict"* | Allowed only in `ready_for_review`; requires matching `task_id`, `review_version`, and `review_request_id`; `approve` requires `valid` evidence; triggers `needs_human` circuit breaker past max rounds |
 | `get_rules` | *"Follow our FastAPI conventions"* | Routes via lightweight `INDEX.md`, returns matching `core/` or `packs/` rules + optional `golden/` code |
 | `run_on_linux` | *"Run pytest in WSL / remote Linux"* | Maps Windows/WSL paths, blocks dangerous commands, returns exit code + condensed error log |
 | `record_lesson` | *"Remember this pitfall for Python projects"* | Leak-scans content, appends rule to `core/` or `packs/`, refreshes `INDEX.md`, commits & auto-syncs all projects |
 | `doctor_check` | *"Check framework health"* | Verifies LF endings, `local/` git-ignore isolation, hook permissions, WSL/SSH connectivity, and sync conflicts |
+
+> **Blind Review & Evidence Flow**: `collect_evidence(checks=[...])` → `save_handoff(task_id=..., phase="ready_for_review")` → `get_handoff(role="auto")` → `submit_review(verdict=..., task_id=..., review_version=..., review_request_id=...)`. Evidence statuses are `valid` / `missing` / `stale` / `timeout` / `failed` / `unstable` / `unavailable` / `tampered` / `corrupted` (**only `valid` can be approved**). Boundary: blind-review isolation is enforced via **MCP response view filtering** and metadata digest verification, not OS-level filesystem sandboxing.
 
 ---
 
