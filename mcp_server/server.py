@@ -1,4 +1,4 @@
-"""agent-kit MCP 服务：init_project / get_handoff / save_handoff / get_rules / run_on_linux / record_lesson / doctor_check。"""
+"""agent-kit MCP 服务：init_project / get_handoff / save_handoff / submit_review / collect_evidence / get_rules / run_on_linux / record_lesson / doctor_check。"""
 from __future__ import annotations
 
 import contextlib
@@ -15,13 +15,17 @@ from mcp.server.mcpserver import MCPServer
 
 AGENT_KIT = Path(__file__).resolve().parents[1]
 SCRIPTS = AGENT_KIT / "scripts"
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
+MCP_SERVER = Path(__file__).resolve().parent
+for _p in (SCRIPTS, MCP_SERVER):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import sync as sync_mod  # noqa: E402
 import doctor as doctor_mod  # noqa: E402
 import index_gen  # noqa: E402
 import path_bridge  # noqa: E402
+import state_store  # noqa: E402
+import evidence as evidence_mod  # noqa: E402
 
 mcp = MCPServer("agent-kit")
 
@@ -105,52 +109,323 @@ def init_project(project_path: str, create_if_missing: bool = False) -> str:
 
 
 @mcp.tool()
-def get_handoff(project_path: str) -> str:
-    """读取项目的隐式交接（.agent-state/ 下的 HANDOFF/DECISIONS/SPEC）与个人偏好。"""
+def get_handoff(project_path: str, role: str = "auto") -> str:
+    """在同一状态锁内读取交接与审查快照，计算绑定 task_id/代码/SPEC/DECISIONS 的 review_version。"""
     project = Path(project_path).expanduser().resolve()
     root = _external_state_root()
     if root is not None:
         _pull_external_state(root)  # external 模式：读取前先拉取远端最新状态
     state = _state_dir(project)
-    parts = []
     prefs = sync_mod.load_preferences()
-    if prefs:
-        parts.append(f"===== 个人偏好（local/preferences.md）=====\n{prefs.rstrip()}")
-    for name in ("HANDOFF.md", "DECISIONS.md", "SPEC.md"):
-        f = state / name
-        if f.exists():
-            parts.append(f"===== {name} =====\n{f.read_text(encoding='utf-8')}")
-    return "\n\n".join(parts) if parts else "（无交接记录）"
+    has_state = (state / "STATE.json").exists() or (state / "EVIDENCE.json").exists()
+    if not has_state:
+        try:
+            return state_store.build_handoff_view(state, role=role, preferences=prefs)
+        except ValueError as exc:
+            return f"错误：{exc}"
+
+    with state_store.state_lock(state):
+        snap_before = evidence_mod.capture_git_snapshot(project)
+        if not snap_before.get("ok"):
+            return f"错误：代码现场采集失败（{snap_before.get('error', '')}），请重试 get_handoff。"
+        live_ev_status, _ = evidence_mod.verify_evidence_freshness(
+            project, state, write_missing_stub=False
+        )
+        st = state_store.load_state(state)
+        cur_task = (st or {}).get("task_id", "")
+        cur_req_id = (st or {}).get("review_request_id", "")
+        review_version = state_store.compute_review_version(
+            state, cur_task, snap_before.get("fingerprint", ""), review_request_id=cur_req_id
+        )
+        try:
+            view = state_store.build_handoff_view(
+                state,
+                role=role,
+                preferences=prefs,
+                live_evidence_status=live_ev_status,
+                review_version=review_version,
+            )
+        except ValueError as exc:
+            return f"错误：{exc}"
+        snap_after = evidence_mod.capture_git_snapshot(project)
+        if not snap_after.get("ok") or snap_after.get("fingerprint") != snap_before.get("fingerprint"):
+            return "错误：读取交接期间代码现场发生变化，快照不一致，请重试 get_handoff。"
+        return view
 
 
 @mcp.tool()
-def save_handoff(project_path: str, handoff: str = "", decisions: str = "", spec: str = "") -> str:
-    """写入项目隐式交接：handoff / spec 覆写，decisions 追加（带时间戳分隔）。"""
+def save_handoff(
+    project_path: str,
+    handoff: str = "",
+    decisions: str = "",
+    spec: str = "",
+    author: str = "",
+    task_id: str = "",
+    phase: str = "",
+    reason: str = "",
+    handoff_mode: str = "append",
+    reset_rounds: bool = False,
+) -> str:
+    """写入项目隐式交接与阶段状态：handoff 默认带锁原子追加；禁止直接设 done（仅审查通过可进 done），人工结束用 closed_by_human+reason。"""
+    phase_clean = phase.strip().lower()
+    if phase_clean and phase_clean not in state_store.VALID_PHASES:
+        return f"错误：未知 phase「{phase}」，可用：{', '.join(state_store.VALID_PHASES)}"
+    if phase_clean == "done":
+        return (
+            "错误：普通交接不能直接设为 done，仅允许通过 submit_review(verdict='approve') 验收通过进入 done；"
+            "若需人工强制结束，请使用 phase='closed_by_human' 并提供 reason。"
+        )
+    if phase_clean == "closed_by_human" and not reason.strip():
+        return "错误：phase='closed_by_human' 必须提供 reason 说明人工结束原因。"
+    mode_clean = (handoff_mode or "append").strip().lower()
+    if mode_clean not in state_store.VALID_HANDOFF_MODES:
+        return f"错误：未知 handoff_mode「{handoff_mode}」，可用：{', '.join(state_store.VALID_HANDOFF_MODES)}"
+
     project = Path(project_path).expanduser().resolve()
     state = _state_dir(project)
     state.mkdir(parents=True, exist_ok=True)
-    written = []
-    if handoff:
-        (state / "HANDOFF.md").write_text(handoff, encoding="utf-8", newline="\n")
-        written.append("HANDOFF.md")
-    if spec:
-        (state / "SPEC.md").write_text(spec, encoding="utf-8", newline="\n")
-        written.append("SPEC.md")
-    if decisions:
-        dfile = state / "DECISIONS.md"
-        if dfile.exists():
-            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            sep = f"\n\n---\n<!-- 追加于 {stamp} -->\n\n"
-            with dfile.open("a", encoding="utf-8", newline="\n") as fh:
-                fh.write(sep + decisions.rstrip("\n") + "\n")
-        else:
-            dfile.write_text(decisions, encoding="utf-8", newline="\n")
-        written.append("DECISIONS.md（追加）")
+    written: list[str] = []
+    evidence_note = ""
+
+    with state_store.state_lock(state):
+        existing_state = state_store.load_state(state)
+        old_phase = (existing_state or {}).get("phase", "")
+        old_task_id = (existing_state or {}).get("task_id", "")
+        new_task_id = task_id.strip()
+        switching_task = bool(new_task_id and old_task_id and new_task_id != old_task_id)
+
+        # 熔断保护：needs_human 态下，普通阶段更新或切换 task_id 不能绕过熔断，必须显式 reset_rounds=True
+        if old_phase == "needs_human" and not reset_rounds:
+            if (phase_clean and phase_clean != "needs_human") or switching_task:
+                return (
+                    "错误：当前处于 needs_human 熔断态，普通阶段更新或切换任务不能解除熔断；"
+                    "请由人类裁决后显式传 reset_rounds=True 解锁。"
+                )
+
+        effective_task_id = new_task_id or old_task_id
+
+        # 切换到新 task_id 时自动归档旧 HANDOFF.md / REVIEW.md 并清理旧 EVIDENCE，避免污染新任务
+        if switching_task:
+            archived = state_store.archive_task_artifacts(state, old_task_id)
+            if archived:
+                written.append("归档(" + "/".join(p.name for p in archived) + ")")
+
+        if handoff:
+            written.append(
+                state_store.write_handoff_section(
+                    state, handoff, author=author, task_id=effective_task_id, mode=mode_clean
+                )
+            )
+        if spec:
+            state_store.atomic_write_text(state / "SPEC.md", spec)
+            written.append("SPEC.md")
+        if decisions:
+            dfile = state / "DECISIONS.md"
+            if dfile.exists():
+                stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                sep = f"\n\n---\n<!-- 追加于 {stamp} -->\n\n"
+                existing_d = dfile.read_text(encoding="utf-8")
+                state_store.atomic_write_text(dfile, existing_d + sep + decisions.rstrip("\n") + "\n")
+            else:
+                state_store.atomic_write_text(dfile, decisions)
+            written.append("DECISIONS.md（追加）")
+
+        ev_status: str | None = None
+        if phase_clean == "ready_for_review":
+            ev_status, ev_detail = evidence_mod.verify_evidence_freshness(project, state)
+            evidence_note = f"；证据核验[{ev_status}]：{ev_detail}"
+
+        if phase_clean or author.strip() or new_task_id or reset_rounds or existing_state is not None:
+            st = existing_state if existing_state is not None else state_store.default_state(task_id=new_task_id)
+            if switching_task:
+                st["task_id"] = new_task_id
+                st["review_round"] = 0
+                st["review_request_id"] = ""
+                st["needs_human_reason"] = ""
+                st["evidence_status"] = "missing"
+                if not phase_clean:
+                    st["phase"] = "planning"
+            elif new_task_id:
+                st["task_id"] = new_task_id
+            if phase_clean:
+                st["phase"] = phase_clean
+                if phase_clean == "ready_for_review":
+                    # 从其他阶段进入（或切换任务进入）ready_for_review 时生成新请求 ID；已在该阶段普通保存不更换
+                    if old_phase != "ready_for_review" or switching_task or not st.get("review_request_id"):
+                        st["review_request_id"] = state_store.new_review_request_id()
+                if phase_clean != "needs_human":
+                    st["needs_human_reason"] = ""
+                if phase_clean == "closed_by_human":
+                    st["closed_reason"] = reason.strip()
+                else:
+                    st.pop("closed_reason", None)
+            if author.strip():
+                st["last_author"] = author.strip()
+            if reset_rounds:
+                st["review_round"] = 0
+                st["needs_human_reason"] = ""
+            if ev_status is not None:
+                st["evidence_status"] = ev_status
+            state_store.save_state(state, st)
+            written.append("STATE.json")
+
     if written:
         root = _external_state_root()
         if root is not None:
             _push_external_state(root, sync_mod._project_id(project))  # external 模式：后台提交并推送
-    return "已写入 " + (", ".join(written) if written else "（未提供内容，无写入）")
+    base = "已写入 " + (", ".join(written) if written else "（未提供内容，无写入）")
+    return base + evidence_note
+
+
+@mcp.tool()
+def submit_review(
+    project_path: str,
+    verdict: str,
+    review_version: str = "",
+    task_id: str = "",
+    review_request_id: str = "",
+    blockers: list[str] | None = None,
+    suggestions: list[str] | None = None,
+    summary: str = "",
+    reviewer: str = "reviewer",
+) -> str:
+    """提交盲审结论：必须携带 review_version 绑定实际审查版本，仅限 ready_for_review，approve 须证据 valid。"""
+    v = (verdict or "").strip().lower()
+    if v not in state_store.VALID_VERDICTS:
+        return f"错误：未知 verdict「{verdict}」，可用：{', '.join(state_store.VALID_VERDICTS)}"
+
+    clean_blockers = [b.strip() for b in (blockers or []) if b and b.strip()]
+    clean_suggestions = [s.strip() for s in (suggestions or []) if s and s.strip()]
+    if v == "approve" and clean_blockers:
+        return "错误：存在 Blocker 时不能 approve，请改用 verdict='request_changes'。"
+    if v == "request_changes" and not clean_blockers:
+        return "错误：request_changes 必须至少列出一条 Blocker（仅有 Suggestion 不得阻断验收）。"
+
+    project = Path(project_path).expanduser().resolve()
+    state = _state_dir(project)
+    with state_store.state_lock(state):
+        st = state_store.load_state(state)
+        if st is None:
+            return "错误：项目尚未初始化阶段状态，仅允许在 ready_for_review 阶段提交盲审。"
+        cur_phase = st.get("phase", "")
+        if cur_phase == "needs_human":
+            return "错误：当前处于 needs_human 熔断态，请由人类裁决并通过 save_handoff(..., reset_rounds=True) 解锁。"
+        if cur_phase != "ready_for_review":
+            return f"错误：当前阶段为 {cur_phase}，仅允许在 ready_for_review 阶段提交盲审。"
+
+        tid = task_id.strip()
+        if not tid:
+            return "错误：submit_review 必须提供非空的 task_id（从 get_handoff 的 STATE 头部获取）。"
+        if tid != st.get("task_id", ""):
+            return (
+                f"错误：任务 ID 不匹配（提交={tid}，当前={st.get('task_id', '')}），"
+                "请重新读取交接后再提交审查。"
+            )
+
+        cur_req_id = st.get("review_request_id", "")
+        if not cur_req_id:
+            return "错误：当前无有效的提审请求 ID（可能已被消费），请重新提审后再提交审查。"
+        if review_request_id.strip() and review_request_id.strip() != cur_req_id:
+            return (
+                f"错误：提审请求 ID 不匹配（提交={review_request_id.strip()}，当前={cur_req_id}），"
+                "请重新读取交接后再提交审查。"
+            )
+
+        snap = evidence_mod.capture_git_snapshot(project)
+        if not snap.get("ok"):
+            return f"错误：Git 现场采集失败（{snap.get('error', '')}），无法提交盲审。"
+
+        rv = review_version.strip()
+        if not rv:
+            return "错误：submit_review 必须提供非空的 review_version（从 get_handoff 的 STATE 头部获取）。"
+        expected_rv = state_store.compute_review_version(
+            state, tid, snap.get("fingerprint", ""), review_request_id=cur_req_id
+        )
+        if rv != expected_rv:
+            return (
+                f"错误：审查版本不匹配（提交={rv}，当前={expected_rv}），"
+                "代码、契约或提审轮次已变更，请重新读取交接并审查。"
+            )
+
+        ev_status, ev_detail = evidence_mod.verify_evidence_freshness(
+            project, state, write_missing_stub=False
+        )
+        st["evidence_status"] = ev_status
+        if v == "approve" and ev_status != "valid":
+            state_store.save_state(state, st)
+            return (
+                f"错误：当前证据状态为 {ev_status}（{ev_detail}），不能审批通过（approve）；"
+                "请先在稳定代码版本上重新调用 collect_evidence。"
+            )
+        rnd = int(st.get("review_round", 0)) + 1
+        max_rnd = int(st.get("max_review_rounds", state_store.DEFAULT_MAX_REVIEW_ROUNDS))
+        st["review_round"] = rnd
+        st["review_request_id"] = ""  # 消费本次提审请求 ID，防止重复/旧请求提交
+        st["last_author"] = (reviewer or "reviewer").strip()
+
+        if v == "approve":
+            st["phase"] = "done"
+            st["needs_human_reason"] = ""
+        elif rnd >= max_rnd:
+            st["phase"] = "needs_human"
+            st["needs_human_reason"] = f"第 {rnd} 轮盲审仍有 {len(clean_blockers)} 项 Blocker，触发熔断，请人类裁决。"
+        else:
+            st["phase"] = "fixing"
+            st["needs_human_reason"] = ""
+
+        state_store.append_review_entry(
+            state,
+            round_num=rnd,
+            verdict=v,
+            blockers=clean_blockers,
+            suggestions=clean_suggestions,
+            summary=summary,
+            reviewer=st["last_author"],
+            task_id=st.get("task_id", ""),
+            code_fingerprint=snap.get("fingerprint", ""),
+            evidence_status=ev_status,
+        )
+        state_store.save_state(state, st)
+
+    root = _external_state_root()
+    if root is not None:
+        _push_external_state(root, sync_mod._project_id(project))
+
+    msg = f"已提交第 {rnd}/{max_rnd} 轮盲审（{v}），当前阶段：{st['phase']}"
+    if st["phase"] == "needs_human":
+        msg += f"（{st['needs_human_reason']}）"
+    return msg
+
+
+@mcp.tool()
+def collect_evidence(
+    project_path: str,
+    checks: list[str] | None = None,
+    cwd: str = "",
+    timeout: int = 60,
+) -> str:
+    """显式执行项目校验命令，记录命令/目录/退出码/耗时及 Git 现场，写入只读 EVIDENCE.md 与 EVIDENCE.json。"""
+    project = Path(project_path).expanduser().resolve()
+    state = _state_dir(project)
+    with state_store.state_lock(state):
+        content = evidence_mod.collect_evidence(
+            project,
+            state,
+            checks=checks,
+            cwd=cwd,
+            timeout=timeout,
+            is_dangerous_fn=_is_dangerous,
+            condense_fn=_condense_log,
+        )
+        st = state_store.load_state(state)
+        if st is not None:
+            ev_status, _ = evidence_mod.verify_evidence_freshness(project, state)
+            st["evidence_status"] = ev_status
+            state_store.save_state(state, st)
+    root = _external_state_root()
+    if root is not None:
+        _push_external_state(root, sync_mod._project_id(project))
+    return content
 
 
 @mcp.tool()
