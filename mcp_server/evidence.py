@@ -36,30 +36,52 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _run_git(project: Path, args: list[str], timeout: int = 15) -> subprocess.CompletedProcess | None:
-    try:
-        return subprocess.run(
-            ["git", "-C", str(project), *args],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return None
+_GIT_TIMEOUT = 30
+_GIT_MAX_ATTEMPTS = 2
+_GIT_RETRY_DELAY_S = 1.0
 
 
-def _run_git_bytes(project: Path, args: list[str], timeout: int = 15) -> subprocess.CompletedProcess | None:
-    try:
-        return subprocess.run(
-            ["git", "-C", str(project), *args],
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return None
+def _run_git(project: Path, args: list[str], timeout: int = _GIT_TIMEOUT) -> subprocess.CompletedProcess | None:
+    for attempt in range(_GIT_MAX_ATTEMPTS):
+        try:
+            return subprocess.run(
+                ["git", "-C", str(project), *args],
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            if attempt + 1 < _GIT_MAX_ATTEMPTS:
+                time.sleep(_GIT_RETRY_DELAY_S)
+    return None
+
+
+def _run_git_bytes(project: Path, args: list[str], timeout: int = _GIT_TIMEOUT) -> subprocess.CompletedProcess | None:
+    for attempt in range(_GIT_MAX_ATTEMPTS):
+        try:
+            return subprocess.run(
+                ["git", "-C", str(project), *args],
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            if attempt + 1 < _GIT_MAX_ATTEMPTS:
+                time.sleep(_GIT_RETRY_DELAY_S)
+    return None
+
+
+def _run_git_bytes_essential(project: Path, args: list[str]) -> subprocess.CompletedProcess | None:
+    result = None
+    for attempt in range(_GIT_MAX_ATTEMPTS):
+        result = _run_git_bytes(project, args)
+        if result is not None and result.returncode == 0:
+            return result
+        if attempt + 1 < _GIT_MAX_ATTEMPTS:
+            time.sleep(_GIT_RETRY_DELAY_S)
+    return result
 
 
 def _workspace_fingerprint_non_git(project: Path) -> str:
@@ -182,10 +204,10 @@ def capture_git_snapshot(project: Path) -> dict:
         }
 
     # 必要 Git 采集命令：任一失败/超时即标记 ok=False，绝不当成空差异放行
-    porcelain_r = _run_git_bytes(project, ["status", "--porcelain=v1", "-z", "--", ".", *_GIT_EXCLUDE_STATE])
-    full_diff_r = _run_git_bytes(project, ["diff", "--", ".", *_GIT_EXCLUDE_STATE])
-    full_cached_r = _run_git_bytes(project, ["diff", "--cached", "--", ".", *_GIT_EXCLUDE_STATE])
-    untracked_r = _run_git_bytes(
+    porcelain_r = _run_git_bytes_essential(project, ["status", "--porcelain=v1", "-z", "--", ".", *_GIT_EXCLUDE_STATE])
+    full_diff_r = _run_git_bytes_essential(project, ["diff", "--", ".", *_GIT_EXCLUDE_STATE])
+    full_cached_r = _run_git_bytes_essential(project, ["diff", "--cached", "--", ".", *_GIT_EXCLUDE_STATE])
+    untracked_r = _run_git_bytes_essential(
         project, ["ls-files", "--others", "--exclude-standard", "-z", "--", ".", *_GIT_EXCLUDE_STATE]
     )
     for label, res in (
