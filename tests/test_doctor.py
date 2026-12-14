@@ -522,7 +522,6 @@ def test_install_hooks_resolves_worktree_gitdir_file(tmp_path, monkeypatch) -> N
 
 def test_hooks_installed_resolves_worktree_gitdir_file(tmp_path, monkeypatch) -> None:
     """worktree 下 _hooks_installed 须核对真实 hooks 目录而非 AGENT_KIT/.git/hooks。"""
-    monkeypatch.setattr(doctor.os, "name", "nt")
     src = tmp_path / "hooks"
     src.mkdir()
     (src / "post-commit").write_text("#!/bin/sh\n", encoding="utf-8")
