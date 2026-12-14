@@ -502,7 +502,6 @@ def test_install_hooks_returns_false_when_source_missing(tmp_path, monkeypatch) 
 
 def test_install_hooks_resolves_worktree_gitdir_file(tmp_path, monkeypatch) -> None:
     """worktree 下 .git 是 gitdir 指针文件：install_hooks 须解析真实 hooks 目录而非崩溃。"""
-    monkeypatch.setattr(doctor.os, "name", "nt")
     monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
     (tmp_path / "hooks").mkdir()
     (tmp_path / "hooks" / "post-commit").write_text("#!/bin/sh\n# __AGENT_KIT__\n", encoding="utf-8")
