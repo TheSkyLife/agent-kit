@@ -9,7 +9,7 @@ SCRIPTS = AGENT_KIT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import sync
+import sync  # noqa: E402
 
 
 def test_detect_stacks_python(tmp_path: Path) -> None:
@@ -184,3 +184,92 @@ def test_prune_registry_normalizes_colon_id(tmp_path: Path, monkeypatch) -> None
     data = json.loads(reg.read_text(encoding="utf-8"))
     assert data["projects"][0]["id"] == "local_abc123"
     assert ":" not in data["projects"][0]["id"]
+
+
+def test_estimate_tokens() -> None:
+    assert sync._estimate_tokens("") == 0
+    assert sync._estimate_tokens("abcd") == 1
+    assert sync._estimate_tokens("abcdefgh") == 2
+
+
+def test_check_entry_budget_over_lines(capsys) -> None:
+    warn = sync._check_entry_budget("AGENTS.md", "line\n" * 151, 150, 4000, True)
+    assert warn["over"] is True
+    assert warn["lines"] > 150
+    assert "行数" in warn["issues"][0]
+    assert "[预算预警]" in capsys.readouterr().err
+
+
+def test_check_entry_budget_over_tokens(capsys) -> None:
+    warn = sync._check_entry_budget("AGENTS.md", "x" * 20000, 150, 4000, True)
+    assert warn["over"] is True
+    assert warn["tokens"] == 5000
+    assert "估算 token" in warn["issues"][0]
+    assert "[预算预警]" in capsys.readouterr().err
+
+
+def test_check_entry_budget_within(capsys) -> None:
+    warn = sync._check_entry_budget("AGENTS.md", "short\n" * 5, 150, 4000, True)
+    assert warn["over"] is False
+    assert warn["issues"] == []
+    assert capsys.readouterr().err == ""
+
+
+def test_check_entry_budget_warn_disabled(capsys) -> None:
+    warn = sync._check_entry_budget("AGENTS.md", "x" * 20000, 150, 4000, False)
+    assert warn["over"] is True
+    assert capsys.readouterr().err == ""
+
+
+def test_sync_project_budget_warning_manifest(tmp_path, monkeypatch, capsys) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    config = sync.load_config()
+    monkeypatch.setattr(sync, "build_rules_text", lambda _files: "line\n" * 151)
+    sync.sync_project(tmp_path, config)
+    assert "[预算预警]" in capsys.readouterr().err
+    manifest = sync._load_manifest(tmp_path / ".agent-kit" / "manifest.json")
+    assert "budget_warnings" in manifest
+    assert all(w["over"] for w in manifest["budget_warnings"])
+
+
+def test_hook_templates_exist_with_placeholder() -> None:
+    for name in ("session-start", "pre-compact"):
+        p = sync.AGENT_KIT / "hooks" / name
+        assert p.exists()
+        assert "__AGENT_KIT__" in p.read_text(encoding="utf-8")
+
+
+def test_main_over_limit_exit_code_zero(tmp_path, monkeypatch, capsys) -> None:
+    # 常驻入口超预算时仅预警，退出码仍 0（非致命）
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    monkeypatch.setattr(sync, "build_rules_text", lambda _files: "line\n" * 151)
+    assert sync.main(["--project", str(tmp_path)]) == 0
+    assert "[预算预警]" in capsys.readouterr().err
+
+
+def test_main_no_warn_token_budget(tmp_path, monkeypatch, capsys) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    monkeypatch.setattr(sync, "build_rules_text", lambda _files: "line\n" * 151)
+    assert sync.main(["--project", str(tmp_path), "--no-warn-token-budget"]) == 0
+    assert "[预算预警]" not in capsys.readouterr().err
+
+
+def test_main_max_entry_tokens_override(tmp_path, monkeypatch, capsys) -> None:
+    # --max-entry-tokens 调低阈值后，未超行数但超 token 即触发预警
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    monkeypatch.setattr(sync, "build_rules_text", lambda _files: "short\n" * 5)
+    assert sync.main(["--project", str(tmp_path), "--max-entry-tokens", "5"]) == 0
+    assert "[预算预警]" in capsys.readouterr().err
+
+
+def test_sync_project_budget_recovery_removes_warning(tmp_path, monkeypatch) -> None:
+    # 超限时写入 budget_warnings；预算恢复后旧预警被清除
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    config = sync.load_config()
+    manifest_file = tmp_path / ".agent-kit" / "manifest.json"
+    monkeypatch.setattr(sync, "build_rules_text", lambda _files: "line\n" * 151)
+    sync.sync_project(tmp_path, config)
+    assert "budget_warnings" in sync._load_manifest(manifest_file)
+    monkeypatch.setattr(sync, "build_rules_text", lambda _files: "ok\n")
+    sync.sync_project(tmp_path, config)
+    assert "budget_warnings" not in sync._load_manifest(manifest_file)

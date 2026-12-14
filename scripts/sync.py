@@ -37,6 +37,8 @@ STACK_DETECTORS = [
 GENERATED_BANNER = "<!-- 本文件由 agent-kit 自动生成，勿手改。修改 agent-kit 的 core/ 后提交即自动更新。 -->"
 
 MAX_ENTRY_LINES = 150
+# 常驻入口估算 Token 上限（按 4 字符 ≈ 1 token 粗算，可用 CLI --max-entry-tokens 覆盖）
+MAX_ENTRY_TOKENS = 4000
 
 GITATTRIBUTES_CONTENT = "# 统一行尾 LF，防止 Windows CRLF 污染跨平台文件\n* text=auto eol=lf\n"
 
@@ -104,6 +106,41 @@ def build_rules_text(rule_files: list[Path]) -> str:
         body = f.read_text(encoding="utf-8").rstrip("\n")
         parts.append(f"<!-- ==== {rel} ==== -->\n\n{body}")
     return "\n\n\n".join(parts)
+
+
+def _estimate_tokens(text: str) -> int:
+    """按 4 字符 ≈ 1 token 粗估（OpenAI/Claude 常用粗估，避免引入精确 tokenizer 依赖）。"""
+    return len(text) // 4
+
+
+def _check_entry_budget(
+    output_name: str,
+    text: str,
+    max_lines: int,
+    max_tokens: int,
+    warn: bool,
+) -> dict:
+    """检查常驻入口预算（行数 + 估算 token）；任一超限打印 [预算预警]（非致命，不阻断同步）。"""
+    n_lines = text.count("\n") + 1
+    n_tokens = _estimate_tokens(text)
+    issues: list[str] = []
+    if n_lines > max_lines:
+        issues.append(f"行数 {n_lines} > {max_lines}")
+    if n_tokens > max_tokens:
+        issues.append(f"估算 token {n_tokens} > {max_tokens}")
+    if issues and warn:
+        detail = "；".join(issues)
+        print(
+            f"[预算预警] 常驻入口 {output_name}: {detail}。请精简 core_files，把详细规则下沉到 packs/ 按需拉取。",
+            file=sys.stderr,
+        )
+    return {
+        "output": output_name,
+        "lines": n_lines,
+        "tokens": n_tokens,
+        "over": bool(issues),
+        "issues": issues,
+    }
 
 
 def _load_manifest(path: Path) -> dict:
@@ -223,7 +260,12 @@ def _ensure_gitattributes(project: Path) -> None:
         ga.write_text(GITATTRIBUTES_CONTENT, encoding="utf-8", newline="\n")
 
 
-def sync_project(project: Path, config: dict) -> dict:
+def sync_project(
+    project: Path,
+    config: dict,
+    max_entry_tokens: int = MAX_ENTRY_TOKENS,
+    warn_token_budget: bool = True,
+) -> dict:
     stacks = detect_stacks(project)
     entry_files = collect_entry_files(config)
     topic_files = collect_topic_files(config, stacks)
@@ -239,20 +281,27 @@ def sync_project(project: Path, config: dict) -> dict:
     manifest = _load_manifest(manifest_file)
 
     results = []
+    budget_warnings: list[dict] = []
     for adapter in config["adapters"].values():
         mode = adapter["mode"]
         if mode == "concat":
             text = GENERATED_BANNER + "\n\n" + entry_text + "\n"
             output = project / adapter["output"]
             results.append(_write_guarded(output, text, manifest, project))
-            n_lines = text.count("\n") + 1
-            if n_lines > MAX_ENTRY_LINES:
-                print(f"警告：常驻入口 {adapter['output']} 达 {n_lines} 行，超过 {MAX_ENTRY_LINES} 行限制，请精简 core_files。", file=sys.stderr)
+            warn = _check_entry_budget(
+                adapter["output"], text, MAX_ENTRY_LINES, max_entry_tokens, warn_token_budget
+            )
+            if warn["over"]:
+                budget_warnings.append(warn)
         elif mode == "sync_dir":
             results.extend(_sync_dir(adapter, topic_files, project, manifest))
         else:
             print(f"跳过未知模式：{mode}（adapter={adapter}）", file=sys.stderr)
 
+    if budget_warnings:
+        manifest["budget_warnings"] = budget_warnings
+    else:
+        manifest.pop("budget_warnings", None)
     _save_manifest(manifest_file, manifest)
     _ensure_gitignore(project, config)
     _ensure_gitattributes(project)
@@ -368,6 +417,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", type=str, help="业务项目根路径")
     parser.add_argument("--all", action="store_true", help="同步 local/registry.json 中登记的所有项目")
     parser.add_argument("--prune-registry", action="store_true", help="清理 registry 中失效项目路径并归一化旧 ID")
+    parser.add_argument(
+        "--warn-token-budget",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="常驻入口超行数/Token 预算时输出预警（默认开启；--no-warn-token-budget 关闭）",
+    )
+    parser.add_argument(
+        "--max-entry-tokens",
+        type=int,
+        default=MAX_ENTRY_TOKENS,
+        help=f"常驻入口估算 Token 上限（默认 {MAX_ENTRY_TOKENS}）",
+    )
     args = parser.parse_args(argv)
 
     config = load_config()
@@ -377,7 +438,15 @@ def main(argv: list[str] | None = None) -> int:
         if not project.exists():
             print(f"错误：项目路径不存在 {project}", file=sys.stderr)
             return 1
-        _print_summary(project, sync_project(project, config))
+        _print_summary(
+            project,
+            sync_project(
+                project,
+                config,
+                max_entry_tokens=args.max_entry_tokens,
+                warn_token_budget=args.warn_token_budget,
+            ),
+        )
         return 0
 
     if args.all:
@@ -388,7 +457,15 @@ def main(argv: list[str] | None = None) -> int:
         for p in projects:
             project = Path(p)
             if project.exists():
-                _print_summary(project, sync_project(project, config))
+                _print_summary(
+                    project,
+                    sync_project(
+                        project,
+                        config,
+                        max_entry_tokens=args.max_entry_tokens,
+                        warn_token_budget=args.warn_token_budget,
+                    ),
+                )
             else:
                 print(f"跳过（不存在）：{p}")
         return 0

@@ -1,0 +1,16 @@
+#!/bin/sh
+# agent-kit PreCompact：上下文压缩前提醒落盘交接，避免进度丢失。
+# 由 doctor.py --install-hooks 或 sync.py 安装，__AGENT_KIT__ 会被替换为实际路径。
+
+# macOS 桌面应用 / GUI Git 客户端 / IDE 不继承 shell PATH，补齐 Homebrew 与用户本地产物路径避免找不到 uv
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+
+AGENT_KIT="__AGENT_KIT__"
+
+if [ ! -f "$AGENT_KIT/scripts/sync.py" ]; then
+    exit 0
+fi
+
+# 输出到 stdout，提醒 Agent 压缩前 save_handoff 落盘进度与未竟事项
+echo "agent-kit PreCompact：即将压缩上下文，请先 save_handoff(project_path, ...) 落盘进度与未竟事项。"
+exit 0
