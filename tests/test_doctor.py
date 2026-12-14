@@ -102,14 +102,14 @@ def test_check_hooks_executable_windows_always_ok(tmp_path: Path, monkeypatch) -
 
 
 def test_install_hooks_chmod_755_on_posix(tmp_path: Path, monkeypatch) -> None:
-    # POSIX（macOS/Linux）下 install_hooks 必须给三个钩子赋予 0o755
+    # POSIX（macOS/Linux）下 install_hooks 必须给所有扫描到的钩子赋予 0o755（含 P1-B 新增的 session-start/pre-compact）
     monkeypatch.setattr(doctor.os, "name", "posix")
     proj = tmp_path / "proj"
     (proj / ".git" / "hooks").mkdir(parents=True)
     calls: list[tuple[str, int]] = []
     monkeypatch.setattr(Path, "chmod", lambda self, mode: calls.append((self.name, mode)))
     doctor.install_hooks(proj)
-    assert {name for name, _ in calls} == set(doctor.HOOK_NAMES)
+    assert {name for name, _ in calls} == {p.name for p in (AGENT_KIT / "hooks").iterdir() if p.is_file()}
     assert all(mode == 0o755 for _, mode in calls)
 
 
