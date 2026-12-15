@@ -527,7 +527,10 @@ def test_hooks_installed_resolves_worktree_gitdir_file(tmp_path, monkeypatch) ->
     (src / "post-commit").write_text("#!/bin/sh\n", encoding="utf-8")
     common = tmp_path / "common.git"
     (common / "hooks").mkdir(parents=True)
-    (common / "hooks" / "post-commit").write_text("#!/bin/sh\n", encoding="utf-8")
+    installed = common / "hooks" / "post-commit"
+    installed.write_text("#!/bin/sh\n", encoding="utf-8")
+    if doctor.os.name != "nt":
+        installed.chmod(0o755)  # POSIX 下 _hooks_installed 还要求可执行位
     (tmp_path / ".git").write_text(f"gitdir: {common}\n", encoding="utf-8")
     monkeypatch.setattr(doctor, "AGENT_KIT", tmp_path)
     monkeypatch.setattr(
