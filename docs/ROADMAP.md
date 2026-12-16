@@ -85,3 +85,59 @@
   3. **机器客观证据层（`EVIDENCE`）**：由确定性脚本自动采集 `git diff --stat`、真实 `pytest`/`ruff` 退出码与精简日志，全员只读可见且 AI 不可篡改，防止“虚假测试通过”与只读审查盲区。
   4. **独立审计层（`REVIEW`）**：审查者专用输出，与实施进度分离，形成“规划 → 实施 → 盲审 → 定向修复”闭环。
 - **问题分级与轮次熔断**：`REVIEW` 强制区分 `Blocker`（违反 `SPEC` / 明确 Bug / 规范红线，必须修并打回 `fixing`）与 `Suggestion`（风格或抽象偏好，不阻断验收）；设置最大盲审轮次（如超过 2 轮仍有分歧则标记 `needs_human`），由人类裁决，杜绝多 Agent 审改死循环。
+
+## 九、下游项目一键升级与版本治理
+
+随着已接入 agent-kit 的下游项目增多（如 demo-app、verify-app 等），框架本身每次迭代（如 v1.1 → v1.2 引入 SessionStart/PreCompact hooks、token 预算预警、doctor 动态扫描、证据稳健性重试）都需要下游项目手动重新运行 `sync.py`、`doctor.py --install-hooks`、`doctor.py --check`。若缺乏统一升级入口，会导致“框架已更新、下游产物滞后”的长尾漂移。
+
+本版迭代目标：建立“框架端版本检测 → 下游项目自动发现 → 一键升级执行 → 升级报告留档”的完整闭环。
+
+### 一、`sync.py upgrade` / `doctor.py upgrade` 子命令
+
+```bash
+# 单项目一键升级（当前目录即为已接入项目）
+python sync.py upgrade --project .
+
+# 批量升级 registry 中登记的所有项目
+python sync.py upgrade --all
+
+# 仅预览不执行，输出拟执行步骤与预估影响
+python sync.py upgrade --dry-run
+```
+
+### 二、版本检测与漂移告知
+
+- `.agent-kit/manifest.json` 新增 `framework_version` 字段（如 `"1.1.0"`）。
+- `sync.py` / `doctor.py` 读取 agent-kit 当前版本（`pyproject.toml` 或 `git describe`），若与 manifest 不一致，在 `status` / `check` 中标记 `upgrade_available`，退出码非 0（供 CI 集成告警）。
+
+### 三、Registry 自动发现（Phase 2）
+
+- `local/registry.json` 记录所有已知下游项目路径（由 `init_project` 自动注册）。
+- `sync.py --prune-registry` 清理失效路径并归一化旧 ID。
+- `upgrade --all` 遍历 registry 批量升级，失败的项目单独记录，不阻塞其他项目。
+
+### 四、升级报告产物
+
+每次升级在目标项目 `.agent-state/upgrade-<timestamp>.json` 写入结构化报告：
+
+```json
+{
+  "project": "D:/dev/demo-app",
+  "timestamp": "2026-12-16T10:30:00",
+  "from_version": "1.1.0",
+  "to_version": "1.2.0",
+  "steps": {
+    "sync": {"exit": 0, "warnings": 0},
+    "install_hooks": {"exit": 0, "hooks": ["session-start","pre-compact",...]},
+    "check": {"exit": 0, "items": 8},
+    "manifest_verify": {"ok": 14, "miss": 0, "mismatch": 0}
+  },
+  "overall": "success"
+}
+```
+
+### 五、与已有章节的衔接
+
+- 与“一、系统级硬闭环”衔接：升级过程中的 `git diff --stat`、测试摘要自动写入 `.agent-state/`，作为客观现场采集的补充。
+- 与“四、团队治理与资产分发”衔接：`upgrade --all` 可作为团队统一推送框架新版本的运维手段；升级报告入库后可做项目覆盖度度量。
+- 与“六、零门槛体验”衔接：降低已接入项目的框架升级心智负担，实现“框架端一处更新，下游全端自动跟进”。

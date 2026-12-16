@@ -16,5 +16,6 @@
 | 关键词 | 文件 | 说明 |
 |--------|------|------|
 | 数据 / 分析 / pandas / sql / 报表 / 指标 / numpy | packs/data-analysis/rules.md | 数据分析规则包（data-analysis） |
+| ppt / 课件 / 宣讲 / 演讲 / 汇报 / 逐字稿 / 纲要 / slides / python-pptx | packs/ppt-keynote/rules.md | PPT 与宣讲课件制作规则包（ppt-keynote） |
 | python / 后端 / backend / pytest / 接口 / fastapi / pydantic / ruff / async | packs/python-backend/rules.md | Python 后端规则包（python-backend） |
 | 前端 / web / react / vue / typescript / 组件 / ts / next / css | packs/web-frontend/rules.md | Web 前端规则包（web-frontend） |
