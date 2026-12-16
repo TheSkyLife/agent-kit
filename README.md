@@ -47,7 +47,7 @@ Just talk naturally to any connected agent:
 
 | MCP Tool | Natural Language Intent | What Happens Under the Hood |
 | :--- | :--- | :--- |
-| `init_project` | *"Connect this project to my framework"* | Detects tech stack, registers project, generates multi-agent entry & rules configs |
+| `init_project` | *"Connect this project to my framework"* | Detects tech stack, registers project, generates multi-agent entry & rules configs, with optional **`state_sync`** (`local`/`tracked`/`external`) to decide whether `.agent-state/` is committed to the project repo; defaults to `local` (single-machine private) |
 | `get_handoff` | *"Continue where we left off / start blind review"* | Applies MCP view-level isolation by phase (filters `HANDOFF.md` in `ready_for_review`), returning `task_id`, `review_request_id`, `review_version`, and live evidence status |
 | `save_handoff` | *(Triggered on task wrap-up / review submission)* | Atomically appends handoff under a cross-process lock (auto-archives prior handoff/review on new `task_id`); forbids setting `done` directly (use `closed_by_human` + `reason`); `ready_for_review` captures Git snapshot & verifies evidence freshness |
 | `collect_evidence` | *"Run checks and collect objective evidence"* | Explicitly executes configured check commands with before/after workspace fingerprinting, writing `EVIDENCE.md` & integrity-checked `EVIDENCE.json` |
@@ -103,7 +103,15 @@ claude mcp add --scope user agent-kit -- uv --directory <path-to-agent-kit> run 
 ```
 
 ### 3. Verify
-Restart your agent and say: **"Check framework health"** (or **"Connect this project to my framework"** inside any project).
+
+Restart your agent and say: **"Connect this project to my framework"** (or **"Check framework health"**).
+
+When connecting a project, you can immediately choose the handoff state sync mode:
+- **`local`** (default): `.agent-state/` is **not committed** to the project repo; only visible on this machine. Best for single-machine private development.
+- **`tracked`**: `.agent-state/` is **committed with the project**; `clone`/`pull` on another machine lets any Agent call `get_handoff` to resume where you left off. Trade-off: history noise and possible merge conflicts.
+- **`external`**: state stored in an external Git repo (Phase 2); requires configuring `external_state_dir` in `local/targets.override.yaml`.
+
+Example natural language command: *"Connect this project to my framework, keep handoff state shared with the repo."* (maps to `state_sync="tracked"`)
 
 ---
 

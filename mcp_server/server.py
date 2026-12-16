@@ -90,21 +90,42 @@ def _push_external_state(root: Path, project_id: str) -> None:
 
 
 @mcp.tool()
-def init_project(project_path: str, create_if_missing: bool = False) -> str:
-    """把空白业务项目接入 agent-kit：识别技术栈，生成多端配置与隐式交接目录（目标目录默认须已存在）。"""
+def init_project(
+    project_path: str,
+    create_if_missing: bool = False,
+    state_sync: str = "local",
+) -> str:
+    """把空白业务项目接入 agent-kit：识别技术栈，生成多端配置与隐式交接目录（目标目录默认须已存在）。
+
+    state_sync 决定隐式交接状态（.agent-state/）是否随业务项目入库：
+      - local：单机私有，不入库，默认。多机/多 Agent 无法直接读取彼此交接。
+      - tracked：随业务项目入库共享，clone/pull 后即可续上交接。
+      - external：状态存外部 Git 仓库（Phase 2 接口，需配置 external_state_dir）。
+    """
+    valid_modes = ("local", "tracked", "external")
+    mode = (state_sync or "local").strip().lower()
+    if mode not in valid_modes:
+        return f"错误：未知 state_sync「{state_sync}”，可用：{', '.join(valid_modes)}"
+
     project = Path(project_path).expanduser().resolve()
     if not project.exists():
         if not create_if_missing:
             return f"错误：项目目录不存在 {project}（若确需新建请显式传 create_if_missing=True）"
         project.mkdir(parents=True, exist_ok=True)
     config = sync_mod.load_config()
+    config["state_sync"] = mode
     result = sync_mod.sync_project(project, config)
     sync_mod.register_project(project)
     stacks = ", ".join(result["stacks"]) if result["stacks"] else "（未识别，需确认）"
-    lines = [f"已接入 agent-kit：{project}", f"技术栈：{stacks}"]
+    lines = [f"已接入 agent-kit：{project}", f"技术栈：{stacks}", f"状态同步模式：{mode}"]
     for r in result["results"]:
         lines.append(f"  [{r['status']}] {r['output']}")
-    lines.append("提示：交接读 get_handoff，规则读 get_rules，收尾 save_handoff。")
+    hint = {
+        "local": "交接状态不入库，仅本机可见；多机/多 Agent 续接请改用 tracked 或 external。",
+        "tracked": "交接状态随业务项目入库，clone/pull 后其他 Agent 可直接 get_handoff 续接。",
+        "external": "状态存外部 Git 仓库（Phase 2），请先配置 local/targets.override.yaml 的 external_state_dir。",
+    }[mode]
+    lines.append(f"提示：{hint} 交接读 get_handoff，规则读 get_rules，收尾 save_handoff。")
     return "\n".join(lines)
 
 

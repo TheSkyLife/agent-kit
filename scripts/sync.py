@@ -8,8 +8,13 @@ DeepSeek harness 走 MCP 网关（get_rules / get_handoff），不生成项目�
 
 漂移检测：SHA-256 比对，不粗暴覆盖他人修改（冲突写 .conflict）。
 
+状态同步模式（--state-sync / adapters/targets.yaml 的 state_sync）：
+- local（默认）：.agent-state/ 不入库，仅本机可见；其他机器/Agent 无法直接续上交接。
+- tracked：.agent-state/ 随业务项目入库共享，clone/pull 即可接棒（有历史噪音与合并冲突风险）。
+- external：状态存外部 Git 仓库（Phase 2，需配置 external_state_dir）。
+
 用法：
-  python scripts/sync.py --project <项目路径>
+  python scripts/sync.py --project <项目路径> [--state-sync local|tracked|external]
   python scripts/sync.py --all
 """
 from __future__ import annotations
@@ -429,9 +434,17 @@ def main(argv: list[str] | None = None) -> int:
         default=MAX_ENTRY_TOKENS,
         help=f"常驻入口估算 Token 上限（默认 {MAX_ENTRY_TOKENS}）",
     )
+    parser.add_argument(
+        "--state-sync",
+        type=str,
+        default="local",
+        choices=["local", "tracked", "external"],
+        help="隐式交接状态同步模式：local=单机私有不入库；tracked=随业务项目入库共享；external=外部状态仓库（默认 local）",
+    )
     args = parser.parse_args(argv)
 
     config = load_config()
+    config["state_sync"] = args.state_sync
 
     if args.project:
         project = Path(args.project).expanduser().resolve()

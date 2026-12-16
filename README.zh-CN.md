@@ -45,7 +45,7 @@
 
 | MCP 工具 | 日常自然语言说法 | 底层黑盒动作 |
 | :--- | :--- | :--- |
-| `init_project` | “给当前项目接入我的框架” | 识别技术栈、登记项目、生成多端入口与规则目录 |
+| `init_project` | “给当前项目接入我的框架” | 识别技术栈、登记项目、生成多端入口与规则目录，并可指定 **`state_sync`**（`local`/`tracked`/`external`）决定 `.agent-state/` 是否随业务项目入库共享，默认 `local` 单机私有 |
 | `get_handoff` | “继续刚才的任务 / 开始盲审” | 按阶段状态机做 MCP 视图过滤（`ready_for_review` 时过滤 `HANDOFF.md`），返回 `task_id`、`review_request_id`、`review_version` 与实时证据状态 |
 | `save_handoff` | *（阶段收尾 / 提审时触发）* | 带跨进程锁原子追加交接（切换 `task_id` 自动归档旧交接与审查）；禁止直接设为 `done`（人工结束用 `closed_by_human` + `reason`）；进入 `ready_for_review` 时仅采 Git 现场并核验证据 |
 | `collect_evidence` | “跑一下测试并采集客观证据” | 显式执行项目校验命令，前后采集代码指纹与真实退出码/耗时，写入带摘要校验的 `EVIDENCE.md` / `EVIDENCE.json` |
@@ -107,7 +107,14 @@ claude mcp add --scope user agent-kit -- uv --directory <agent-kit路径> run mc
 
 ### 3. 验证闭环
 
-重启工具后，直接发一句：**“检查一下框架环境状态”**；或在任意业务项目中说：**“给当前项目接入我的框架”**。
+重启工具后，直接发一句：**“给当前项目接入我的框架”**（或“检查一下框架环境状态”）。
+
+接入项目时，可随即选择交接状态同步模式：
+- **`local`**（默认）：`.agent-state/` **不入库**，仅本机可见，适合单机私有开发。
+- **`tracked`**：`.agent-state/` **随业务项目入库**，其他机器/Agent `clone/pull` 后即可直接 `get_handoff` 续接上一任务的交接。代价是 git 历史会增加交接噪音，并行修改可能产生合并冲突。
+- **`external`**：状态存外部 Git 仓库（Phase 2），需先配置 `local/targets.override.yaml` 的 `external_state_dir`。
+
+例如：“给当前项目接入我的框架，交接状态随项目入库共享。”（对应 `state_sync="tracked"`）
 
 ---
 
